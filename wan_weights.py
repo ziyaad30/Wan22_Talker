@@ -48,7 +48,7 @@ class ConsoleProgress:
         )
         if detail:
             line += f" | {detail}"
-        print("\\r" + line, end="", flush=True)
+        print("\r" + line, end="", flush=True)
         self.last_line = len(line)
         if current >= self.total:
             print(flush=True)
