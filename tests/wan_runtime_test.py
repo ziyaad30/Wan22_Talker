@@ -25,7 +25,35 @@ def main() -> int:
     parser.add_argument("--forward-model", action="store_true", help="Run model I/O plus all 30 streamed transformer blocks and output head")
     parser.add_argument("--sampler-unit", action="store_true", help="Unit-test configurable 3–8-step FastWan flow-LCM schedules without loading model files")
     parser.add_argument("--pipeline-unit", action="store_true", help="Unit-test the sampler-to-streamed-model pipeline adapter without model files")
+    parser.add_argument("--vae-unit", action="store_true", help="Load and smoke-test the local Wan2.2 LightTAE decoder on CPU")
+    parser.add_argument("--lighttae", type=Path, default=Path(r"C:\Users\User\PycharmProjects\pythonProject\models\vae_approx\lighttaew2_2.safetensors"))
     args = parser.parse_args()
+
+    if args.vae_unit:
+        import sys
+        import torch
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from wan_vae import Wan22LightTAEDecoder
+
+        decoder = Wan22LightTAEDecoder(
+            args.lighttae, device="cpu", dtype=torch.float32, need_scaled=True
+        )
+        latent = torch.zeros(1, 48, 2, 1, 1, dtype=torch.float32)
+        frames = decoder.decode(latent)
+        expected = (1, 5, 3, 16, 16)
+        if tuple(frames.shape) != expected:
+            raise RuntimeError(
+                f"LightTAE output shape {tuple(frames.shape)} != expected {expected}"
+            )
+        if not torch.isfinite(frames).all():
+            raise RuntimeError("LightTAE produced non-finite pixels")
+        if frames.min().item() < 0.0 or frames.max().item() > 1.0:
+            raise RuntimeError("LightTAE output is outside [0,1]")
+        say("WAN22 LIGHTTAE", "PASS | checkpoint loaded strictly | causal decoder")
+        say("Decoded test shape", tuple(frames.shape))
+        say("Pixel range", f"{frames.min().item():.4f} .. {frames.max().item():.4f}")
+        say("OVERALL", "PASS")
+        return 0
 
     if args.pipeline_unit:
         import sys
