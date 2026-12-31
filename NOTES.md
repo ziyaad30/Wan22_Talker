@@ -65,6 +65,13 @@ Keep both paths configurable in the standalone application. Do not move, rename,
 - Implement or adapt the GGUF loading, quantized weight access, transformer execution, and FastWan LoRA application directly in the standalone project. Inspect the GGUF tensor layout and available Python/runtime libraries before choosing the loader; do not assume a ComfyUI-specific loader can be reused.
 - Preserve the existing 3-step, CFG-free FastWan target and the required Krea-style seven-block/final-boundary host working-set trimming policy.
 
+## Current implementation progress
+
+- FastWan flow-LCM sampler supports configurable 3–8 steps; the original 3-step schedule remains the default and unchanged.
+- `wan_pipeline.py` now connects the sampler to `WanModelIO.forward_streamed()`: one full 30-block streamed model evaluation per sampling step, with no unconditional CFG pass.
+- `tests/wan_runtime_test.py --pipeline-unit` exercises the adapter at 3 and 8 steps without loading model assets.
+- Next: run the adapter unit test, then implement and validate the VAE encode/decode path before attempting real T2V output. Do not move to TalkVerse until playable T2V and I2V videos are verified.
+
 ## TalkVerse LoRA downloader deliverable
 
 After inspecting the official TalkVerse repository and identifying the exact published TalkVerse-5B LoRA checkpoint and its required companion files:
