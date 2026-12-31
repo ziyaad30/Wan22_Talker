@@ -73,7 +73,7 @@ def main() -> int:
         say("Torch weight shape", shape)
         say("Stored quant type", getattr(tensor.tensor_type, "name", str(tensor.tensor_type)))
 
-        # Dequantize only one matrix on CPU; do not load model weights into CUDA.
+        # Dequantize one matrix on CPU, then optionally smoke-test one CUDA staging operation.
         raw = gguf.quants.dequantize(tensor.data, tensor.tensor_type)
         import numpy as np
         decoded = np.asarray(raw).reshape(shape)
@@ -84,6 +84,7 @@ def main() -> int:
         say("Value range", f"{float(decoded.min()):.4f} .. {float(decoded.max()):.4f}")
         # Smoke-test actual CUDA staging and a single FastWan low-rank update.
         # This intentionally touches only one matrix, not a full transformer block.
+        cuda_test_passed = False
         if not args.cpu_only:
             import torch
             if not torch.cuda.is_available():
@@ -106,6 +107,7 @@ def main() -> int:
                             base_gpu.add_(delta_gpu)
                         torch.cuda.synchronize()
                         free_after, _ = torch.cuda.mem_get_info()
+                        cuda_test_passed = True
                         say("CUDA staging", "PASS - matrix + rank-128 LoRA update")
                         say("CUDA test VRAM", f"{(free_before-free_after)/2**20:.1f} MiB used")
                         del base_gpu, down_gpu, up_gpu, delta_gpu
@@ -152,8 +154,8 @@ def main() -> int:
         for stem, reason in mismatched[:3]:
             print(f"  {stem}: {reason}")
 
-        if matched == len(down_keys) and not mismatched and not missing_base:
-            say("OVERALL", "PASS - dequantization, LoRA mapping, and staging checks passed")
+        if matched == len(down_keys) and not mismatched and not missing_base and (args.cpu_only or cuda_test_passed):
+            say("OVERALL", "PASS - dequantization, LoRA mapping, and requested staging checks passed")
             return 0
         say("OVERALL", "PARTIAL - inspect LoRA target mapping before inference")
         return 1
