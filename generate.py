@@ -25,6 +25,28 @@ DEFAULT_TEXT_ENCODER = Path(
     r"C:\Users\User\PycharmProjects\pythonProject\models\clip\umt5-xxl-encode-only-Q4_K_M.gguf"
 )
 
+# Keep the ctypes callback alive for as long as llama.cpp may call it.
+_LLAMA_LOG_CALLBACK = None
+
+
+def silence_llama_cpp_logs(llama_cpp) -> None:
+    """Replace llama.cpp's Python logging callback with a native no-op callback."""
+    global _LLAMA_LOG_CALLBACK
+    log_set = getattr(llama_cpp, "llama_log_set", None)
+    if log_set is None:
+        raise RuntimeError(
+            "This llama_cpp build does not expose llama_log_set; "
+            "cannot safely disable its native log callback."
+        )
+
+    callback_type = ctypes.CFUNCTYPE(
+        None, ctypes.c_int, ctypes.c_char_p, ctypes.c_void_p
+    )
+    _LLAMA_LOG_CALLBACK = callback_type(
+        lambda level, message, user_data: None
+    )
+    log_set(_LLAMA_LOG_CALLBACK, None)
+
 
 def say(label: str, value: object) -> None:
     print(f"{label:<22} {value}", flush=True)
@@ -61,6 +83,11 @@ def release_cuda_stage() -> None:
 def encode_prompt(prompt: str, model_path: Path) -> torch.Tensor:
     """Use the user's verified low-level UMT5 implementation, then free it."""
     import llama_cpp
+
+    # text_encoder_test imports llama_cpp and uses its low-level C API.
+    # Replace llama.cpp's default Python callback before loading the model.
+    silence_llama_cpp_logs(llama_cpp)
+
     from text_encoder_test import create_embeddings, load_encoder_model
 
     model = vocab = ctx = None
