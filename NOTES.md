@@ -14,6 +14,31 @@ The application should run on the user's Windows 11 machine with a GTX 1650 4 GB
 - The user's local repository already has the required Python packages installed. **Do not create or request a `requirements.txt`** unless the user later explicitly asks for one.
 - Do not replace the working ComfyUI setup. Use it as a reference for model files, settings, and expected behavior; the intended deliverable is a standalone application.
 
+## Exact local model paths (user-confirmed)
+
+Use these paths as the initial defaults on the user's Windows machine:
+
+- FastWan LoRA: `C:\\Users\\User\\PycharmProjects\\pythonProject\\models\\loras\\Wan2_2_5B_FastWanFullAttn_lora_rank_128_bf16.safetensors`
+- Wan2.2 TI2V-5B GGUF: `C:\\Users\\User\\PycharmProjects\\pythonProject\\models\\diffusion_models\\Wan2.2-TI2V-5B-Q4_K_M.gguf`
+
+Keep both paths configurable in the standalone application. Do not move, rename, duplicate, or redownload these existing files.
+
+## Mandatory standalone-loader requirement
+
+- Make the Wan2.2 TI2V-5B Q4_K_M GGUF work through a native standalone Python inference path.
+- Do **not** use ComfyUI nodes, ComfyUI workflows, or require ComfyUI to be installed or running. The old workflow is only a behavioral/settings reference.
+- Implement or adapt the GGUF loading, quantized weight access, transformer execution, and FastWan LoRA application directly in the standalone project. Inspect the GGUF tensor layout and available Python/runtime libraries before choosing the loader; do not assume a ComfyUI-specific loader can be reused.
+- Preserve the existing 3-step, CFG-free FastWan target and the required Krea-style seven-block/final-boundary host working-set trimming policy.
+
+## TalkVerse LoRA downloader deliverable
+
+After inspecting the official TalkVerse repository and identifying the exact published TalkVerse-5B LoRA checkpoint and its required companion files:
+- Create a ready-to-run Python download script in this repository for downloading the TalkVerse LoRA from its official source.
+- The script must download only the required TalkVerse checkpoint (plus any explicitly required companion asset identified by the source review), use a clear configurable destination under the user's existing models directory, show concise download progress, and support resuming an interrupted download where the hosting service permits it.
+- Do not download the Wan2.2 base GGUF or FastWan LoRA again; the user already has those files at the paths above.
+- Verify the official asset URL, filename, and expected file size/checksum when published before writing the downloader. Do not invent a Hugging Face repo, filename, or URL.
+- Keep downloading separate from inference startup; do not silently trigger a large model download when the application launches.
+
 ## Existing model setup (user-confirmed)
 
 ### Wan2.2 base model
@@ -129,8 +154,10 @@ This policy is mandatory for the standalone low-VRAM execution path, including t
 - [x] Recorded CFG-free inference as a required target.
 - [ ] Inspect repository's existing files and local project structure before implementation.
 - [ ] Inspect TalkVerse source code and checkpoint architecture.
+- [ ] Verify the official TalkVerse-5B LoRA asset URL, filename, and required companion files.
+- [ ] Create a resumable, progress-reporting Python downloader for the verified TalkVerse asset(s).
 - [ ] Determine GGUF + TalkVerse + FastWan compatibility.
-- [ ] Establish standalone 3-step CFG-free baseline.
+- [ ] Implement native standalone GGUF loading/inference without ComfyUI nodes and establish the 3-step CFG-free baseline.
 - [ ] Implement and test minimal audio-conditioning path.
 - [ ] Build the local UI after inference is working.
 
