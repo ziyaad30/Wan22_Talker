@@ -11,6 +11,9 @@ import contextlib
 from diffusers.utils import is_ftfy_available  # Todo: try no using this
 
 
+MODEL_PATH = r"C:\Users\User\PycharmProjects\pythonProject\models\clip\umt5-xxl-encode-only-Q4_K_M.gguf"
+
+
 def basic_clean(text):
     text = text.encode('ascii', 'ignore').decode('ascii')  # Add this line
     if is_ftfy_available():
@@ -51,8 +54,8 @@ def suppress_stderr():
 
 
 # Load model once using low-level API
-def load_encoder_model(model_path="WAN_MODELS/umt5-xxl-encode-only-Q4_K_M.gguf"):
-    with suppress_stderr():  # Suppress verbose output during loading
+def load_encoder_model(model_path=MODEL_PATH):
+    with suppress_stderr():
         params = llama_cpp.llama_model_default_params()
         params.n_gpu_layers = -1
         model = llama_cpp.llama_model_load_from_file(
@@ -75,8 +78,7 @@ def get_raw_embeddings(prompt: str, model, vocab, ctx) -> np.ndarray:
 
     n_embd = llama_cpp.llama_n_embd(model)
 
-    with suppress_stderr():  # Suppress tokenizer warnings
-        # Tokenize
+    with suppress_stderr():
         prompt = prompt_clean(prompt)
         prompt_bytes = prompt.encode("utf-8")
         max_tokens = 512
@@ -85,13 +87,9 @@ def get_raw_embeddings(prompt: str, model, vocab, ctx) -> np.ndarray:
             vocab, prompt_bytes, len(prompt_bytes), tokens, max_tokens, True, False
         )
 
-        # Create batch
         batch = llama_cpp.llama_batch_get_one(tokens, n_tokens)
-
-        # For T5 encoder, use llama_encode (not llama_decode)
         llama_cpp.llama_encode(ctx, batch)
 
-        # Extract embeddings per token
         embeddings_list = []
         for i in range(n_tokens):
             ptr = llama_cpp.llama_get_embeddings_ith(ctx, i)
@@ -115,12 +113,12 @@ def create_embeddings(prompt, model, vocab, ctx, device="cuda", target_len=226):
 if __name__ == "__main__":
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-    model, vocab, ctx = load_encoder_model(model_path=r"C:\Users\User\PycharmProjects\pythonProject\models\clip\umt5-xxl-encode-only-Q4_K_M.gguf")
+    model, vocab, ctx = load_encoder_model()
 
-    input_prompt = """Medium shot of a small, old-fashioned shop interior, shelves sparsely stocked and slightly 
-    dusty. A blonde woman in a red dress and apron stands behind the wooden counter, hands resting lightly on its 
-    surface. She looks toward the empty doorway, waiting. The camera performs a slow dolly in, keeping her centered. 
-    Soft, diffused light enters from the front window, casting gentle shadows across the shop. The atmosphere feels 
+    input_prompt = """Medium shot of a small, old-fashioned shop interior, shelves sparsely stocked and slightly
+    dusty. A blonde woman in a red dress and apron stands behind the wooden counter, hands resting lightly on its
+    surface. She looks toward the empty doorway, waiting. The camera performs a slow dolly in, keeping her centered.
+    Soft, diffused light enters from the front window, casting gentle shadows across the shop. The atmosphere feels
     quiet and still, with a subdued, slightly melancholic tone and natural, muted textures."""
 
     input_prompt = prompt_clean(input_prompt)
