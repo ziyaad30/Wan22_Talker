@@ -83,6 +83,10 @@ def main() -> int:
                 stem = down_key[:-len(".lora_down.weight")]
                 up_key = stem + ".lora_up.weight"
                 base_key = stem + ".weight"
+                # FastWan safetensors prefixes transformer keys with diffusion_model.;
+                # the GGUF stores the same transformer keys without that wrapper.
+                if base_key.startswith("diffusion_model."):
+                    base_key = base_key[len("diffusion_model."):]
                 if up_key not in keys:
                     mismatched.append((stem, "missing LoRA up"))
                     continue
@@ -103,6 +107,7 @@ def main() -> int:
 
         say("LoRA down/up pairs", len(down_keys))
         say("Shape-compatible pairs", matched)
+        say("Prefix mapping", "diffusion_model. -> (none)")
         say("Missing base targets", missing_base)
         say("Shape mismatches", len(mismatched))
         for stem, reason in mismatched[:3]:
