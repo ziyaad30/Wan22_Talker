@@ -194,7 +194,7 @@ class WanModelIO:
                 staged.clear()
                 del staged
                 trimmed = boundary.complete({}, total_blocks=len(block_ids))
-                detail = f"block {block_index:02d}/29 complete"
+                detail = f"block {block_index + 1:02d}/30 complete"
                 if trimmed:
                     detail += " | working-set trim"
                 if progress_callback is None:
