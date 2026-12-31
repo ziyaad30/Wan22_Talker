@@ -264,3 +264,18 @@ The first probe was also corrected to call GGUF metadata field contents and now 
 ## Runtime staging smoke test
 
 The reusable `tests/wan_runtime_test.py` now also estimates the largest transformer block's FP16 resident size and, by default, performs a CUDA smoke test using one 3072x3072 base matrix plus its rank-128 FastWan LoRA update. It does not stage a full block or run inference. Use `--cpu-only` to skip CUDA staging.
+
+## FastWan sampler implementation
+
+- The standalone sampler is implemented in `wan_sampler.py`.
+- FastWan TI2V-5B uses the documented three-step flow-LCM preset:
+  `sigmas = [1.0, 0.757, 0.522, 0.0]`.
+- The sampler performs exactly one conditional model evaluation per step. CFG scale 1.0 is the no-guidance case; no unconditional prompt or second model pass is used.
+- For the Wan flow prediction, convert model flow output to the denoised estimate as `x0 = x - sigma * flow`. For each nonterminal LCM step, update `x = (1 - sigma_next) * x0 + sigma_next * noise`; the terminal step returns `x0`.
+- Noise is generated from a reproducible per-run seed. The sampler reports per-step elapsed time and ETA.
+- The exact FastWan preset and LCM method are documented in the stable-diffusion.cpp Wan guide; the flow-LCM update is implemented in its `sample_lcm` routine. References:
+  - https://github.com/leejet/stable-diffusion.cpp/blob/master/docs/models/wan.md
+  - https://github.com/leejet/stable-diffusion.cpp/blob/master/src/runtime/denoiser.hpp
+- Run the lightweight sampler unit test without loading the large model assets:
+  `python tests\\wan_runtime_test.py --sampler-unit`
+- This unit test validates the sigma schedule, intermediate and terminal update equations, and exactly three single-pass model calls. It does not yet run the real Wan model or verify VAE output.
