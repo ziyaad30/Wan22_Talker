@@ -14,6 +14,31 @@ The application should run on the user's Windows 11 machine with a GTX 1650 4 GB
 - The user's local repository already has the required Python packages installed. **Do not create or request a `requirements.txt`** unless the user later explicitly asks for one.
 - Do not replace the working ComfyUI setup. Use it as a reference for model files, settings, and expected behavior; the intended deliverable is a standalone application.
 
+## Additional local Wan2.2 asset — user-confirmed
+
+- Wan2.2 approximate/lightweight VAE asset: `C:\\Users\\User\\PycharmProjects\\pythonProject\\models\\vae_approx\\lighttaew2_2.safetensors`
+
+Treat this as the user's existing Wan2.2 VAE-approximation asset. Inspect its actual role and expected interface in the old workflow/source before integrating it; do not assume it is interchangeable with the full Wan2.2 VAE checkpoint. Reuse it if it is the correct decoder for the existing workflow.
+
+## Immediate priority — make the existing Wan2.2 5B pipeline work standalone
+
+This is the next task and takes priority over TalkVerse research or downloading:
+
+1. Build a native, no-ComfyUI inference path that loads the user's existing Wan2.2 TI2V-5B Q4_K_M GGUF and applies the existing FastWan LoRA.
+2. Integrate the existing `lighttaew2_2.safetensors` asset according to its actual role in the old workflow. Identify whether it is the preview/approximate decoder or whether another VAE component is also required.
+3. Reproduce the old workflow's 3-step, CFG-free behavior and verify output dimensions, frame count, sampler, scheduler, and LoRA strength against the workflow when available.
+4. First establish functional equivalence; then profile and optimize the standalone path without changing generation behavior.
+5. Keep TalkVerse integration and its downloader out of this immediate baseline milestone. Return to them only after the standalone Wan2.2 5B baseline works.
+
+### Existing ComfyUI performance reference
+
+The user's current ComfyUI run reports:
+
+- Video duration: approximately 4 seconds.
+- Prompt execution time: **119.65 seconds** (about 2 minutes).
+
+Use this as the initial performance reference for the equivalent standalone generation. Record actual end-to-end time and stage timings separately. Do not promise a speedup before measuring; the first objective is to reproduce the working output and then identify where time is spent.
+
 ## Exact local model paths (user-confirmed)
 
 Use these paths as the initial defaults on the user's Windows machine:
@@ -153,9 +178,10 @@ This policy is mandatory for the standalone low-VRAM execution path, including t
 - [x] Corrected the workflow target from 4 steps to **3 steps**.
 - [x] Recorded CFG-free inference as a required target.
 - [ ] Inspect repository's existing files and local project structure before implementation.
-- [ ] Inspect TalkVerse source code and checkpoint architecture.
-- [ ] Verify the official TalkVerse-5B LoRA asset URL, filename, and required companion files.
-- [ ] Create a resumable, progress-reporting Python downloader for the verified TalkVerse asset(s).
+- [ ] Build and validate the standalone Wan2.2 5B + FastWan + correct VAE baseline before any TalkVerse work.
+- [ ] Inspect TalkVerse source code and checkpoint architecture (after the standalone Wan2.2 baseline works).
+- [ ] Verify the official TalkVerse-5B LoRA asset URL, filename, and required companion files (after baseline).
+- [ ] Create a resumable, progress-reporting Python downloader for the verified TalkVerse asset(s) (after baseline).
 - [ ] Determine GGUF + TalkVerse + FastWan compatibility.
 - [ ] Implement native standalone GGUF loading/inference without ComfyUI nodes and establish the 3-step CFG-free baseline.
 - [ ] Implement and test minimal audio-conditioning path.
