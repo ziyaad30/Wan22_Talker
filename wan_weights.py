@@ -38,8 +38,10 @@ class ConsoleProgress:
     def update(self, current: int, detail: str = "") -> None:
         current = min(max(int(current), 0), self.total)
         elapsed = time.perf_counter() - self.started
-        rate = current / elapsed if elapsed > 0 and current else 0.0
-        remaining = (self.total - current) / rate if rate > 0 else 0.0
+        # `current` is completed block forwards across every sampling step,
+        # not a per-step block counter. ETA therefore scales to the full run.
+        seconds_per_block_forward = elapsed / current if elapsed > 0 and current else 0.0
+        remaining = (self.total - current) * seconds_per_block_forward
         filled = int(self.width * current / self.total)
         bar = "#" * filled + "-" * (self.width - filled)
         line = (
