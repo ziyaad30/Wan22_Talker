@@ -154,6 +154,7 @@ class WanModelIO:
         timesteps: torch.Tensor,
         block_store,
         trim_interval: int = 7,
+        progress_callback=None,
     ) -> tuple[list[torch.Tensor], str]:
         """Run the complete Wan backbone while staging one transformer block at a time."""
         import gc
@@ -167,7 +168,10 @@ class WanModelIO:
 
         freqs = make_wan_freqs(1024).to(self.device)
         boundary = BlockBoundaryManager(interval=trim_interval)
-        progress = ConsoleProgress(len(block_ids), "Wan transformer")
+        progress = (
+            ConsoleProgress(len(block_ids), "Wan transformer")
+            if progress_callback is None else None
+        )
 
         with torch.inference_mode():
             for number, block_index in enumerate(block_ids, start=1):
@@ -190,11 +194,13 @@ class WanModelIO:
                 staged.clear()
                 del staged
                 trimmed = boundary.complete({}, total_blocks=len(block_ids))
-                progress.update(
-                    number,
-                    detail=f"block {block_index} complete"
-                    + (" | working-set trim" if trimmed else ""),
-                )
+                detail = f"block {block_index:02d}/29 complete"
+                if trimmed:
+                    detail += " | working-set trim"
+                if progress_callback is None:
+                    progress.update(number, detail=detail)
+                else:
+                    progress_callback(block_index, detail)
                 if not torch.isfinite(state["tokens"]).all().item():
                     raise RuntimeError(
                         f"Non-finite activation after transformer block {block_index}"
