@@ -86,6 +86,30 @@ Only after the inference path is proven:
 - Keep model paths configurable and avoid duplicating large model files.
 - Expose only controls that are supported by the implemented pipeline.
 
+
+
+## Required low-RAM working-set policy — Krea 2 reference
+
+Reference review: [lite_video development notes — Krea 2 LowVRAM reference review / block-interval working-set trimming](https://github.com/ziyaad30/lite_video/blob/main/dev_notes.md#krea-2-lowvram-reference-review--block-interval-working-set-trimming-2026-12-13).
+
+**Apply the same memory-management strategy to this project, adapted to the actual Wan2.2 model and loader.** This is an engineering reference only: do not copy, port, import, or reuse implementation code from Krea or another repository. Implement the behavior independently in Wan22_Talker.
+
+Required policy for sequential transformer execution:
+
+1. Keep the GGUF reader/mapping and tensor-index structures alive across the complete denoising run. Do not reopen the GGUF for every block or denoising step.
+2. Keep GGUF weight payloads CPU/mmap-backed. Stage/dequantize only the active block's required weights onto CUDA, execute that block, then release its temporary GPU weights before advancing.
+3. After every **7 completed transformer blocks**, call Windows `psapi.EmptyWorkingSet` to ask Windows to evict reclaimable process pages, and run `gc.collect()` at the same boundary.
+4. Always perform the working-set trim and Python garbage collection at the final block boundary, even when the total block count is not divisible by 7. Avoid duplicate final-boundary events if the last block also lands on an interval boundary.
+5. This host working-set trim is separate from CUDA allocator cleanup. Do not put `torch.cuda.empty_cache()` or repeated cache-clearing calls in the per-block/denoising hot loop. CUDA cleanup belongs at genuine stage boundaries.
+6. Preserve live activations, residual streams, conditioning, and other state needed by subsequent blocks. Working-set trimming must not invalidate live tensors or model/index mappings.
+7. Keep a VRAM safety guard and assert that temporary per-block CUDA weights are released at each block boundary. Report concise counts for completed blocks and working-set trim events.
+
+The interval is **7 completed blocks**, not every block. The final boundary is unconditional. On non-Windows platforms, isolate the Windows API call behind a supported-platform check and report that trimming is unavailable; do not silently claim it ran.
+
+The Krea reference also describes bounded row-tile dequantization for large projections. Treat that as a separate optimization to investigate against the actual Wan2.2 GGUF tensor layouts and projection operations; do not assume it is already implemented or required for the first baseline.
+
+This policy is mandatory for the standalone low-VRAM execution path, including the initial baseline where the loader architecture permits it. If the existing GGUF backend prevents retaining mappings or staging individual blocks, document the exact limitation and adapt the backend rather than silently switching to full-model GPU residency.
+
 ## Performance and implementation constraints
 
 - Prioritize reusing the existing Q4_K_M GGUF and FastWan LoRA.
