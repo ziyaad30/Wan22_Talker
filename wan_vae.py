@@ -316,7 +316,7 @@ class Wan22TAEEncoder(nn.Module):
 
     Input images are RGB in [0,1]. The encoder repeats the image to four
     temporal slots, matching Wan's 4x temporal compression, then returns
-    Wan-normalized [1,48,1,H/16,W/16] latents.
+    raw TAE [1,48,1,H/16,W/16] latents, as LightX2V's encode_video does.
     """
 
     def __init__(
@@ -345,7 +345,7 @@ class Wan22TAEEncoder(nn.Module):
 
     @torch.inference_mode()
     def encode_image(self, image: torch.Tensor) -> torch.Tensor:
-        """Encode [1,3,H,W] RGB [0,1] into normalized [1,48,1,H/16,W/16]."""
+        """Encode [1,3,H,W] RGB [0,1] into raw TAE [1,48,1,H/16,W/16]."""
         if image.ndim != 4 or image.shape[0] != 1 or image.shape[1] != 3:
             raise ValueError("Expected one RGB image [1,3,H,W]")
         height, width = image.shape[-2:]
