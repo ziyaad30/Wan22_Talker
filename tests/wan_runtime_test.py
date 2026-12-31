@@ -18,6 +18,7 @@ def main() -> int:
     parser.add_argument("--lora", type=Path, default=DEFAULT_LORA)
     parser.add_argument("--tensor", default="blocks.0.cross_attn.k.weight")
     parser.add_argument("--cpu-only", action="store_true", help="Skip the CUDA staging/LoRA smoke test")
+    parser.add_argument("--stage-block", type=int, default=None, help="Load one complete GGUF transformer block and apply all matching FastWan deltas")
     args = parser.parse_args()
 
     if not args.gguf.is_file() or not args.lora.is_file():
@@ -201,6 +202,31 @@ def main() -> int:
         say("Shape mismatches", len(mismatched))
         for stem, reason in mismatched[:3]:
             print(f"  {stem}: {reason}")
+
+        if args.stage_block is not None:
+            import gc
+            import torch
+            if not torch.cuda.is_available():
+                say("BLOCK STAGING", "FAILED - CUDA is unavailable")
+                return 1
+            from wan_weights import WanGGUFBlockStore
+            free_before, _ = torch.cuda.mem_get_info()
+            with WanGGUFBlockStore(args.gguf, args.lora, lora_strength=1.0) as store:
+                staged = store.load_block(args.stage_block, device="cuda", dtype=torch.float16)
+                torch.cuda.synchronize()
+                if not staged:
+                    raise RuntimeError(f"Block {args.stage_block} contained no tensors")
+                bad = [name for name, value in staged.items() if not torch.isfinite(value).all().item()]
+                if bad:
+                    raise RuntimeError("Non-finite staged tensors: " + ", ".join(bad[:3]))
+                staged_bytes = sum(value.numel() * value.element_size() for value in staged.values())
+                free_after, _ = torch.cuda.mem_get_info()
+                say("BLOCK STAGING", f"PASS | block {args.stage_block} | {len(staged)} tensors | {staged_bytes / 2**20:.1f} MiB FP16")
+                say("Block CUDA usage", f"{(free_before-free_after)/2**20:.1f} MiB")
+                staged.clear()
+                del staged
+                torch.cuda.synchronize()
+                gc.collect()
 
         if (matched == len(down_keys) and not mismatched and not missing_base
                 and not aux_missing and not aux_mismatched and (args.cpu_only or cuda_test_passed)):
