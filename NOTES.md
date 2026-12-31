@@ -318,3 +318,9 @@ The reusable `tests/wan_runtime_test.py` now also estimates the largest transfor
   `python generate.py --prompt "The person slowly turns toward the camera and smiles." --image "C:\\path\\to\\source.jpg" --output-dir outputs`
 - The CLI exposes model paths, dimensions, frame count, FPS, seed, LoRA strength, FFmpeg path, and 3–8 sampler steps. It writes video only (no audio).
 - Next: run `python generate.py --help`, then a small T2V generation and an I2V generation locally. These are the first end-to-end model runs; unit-test success does not establish that MP4 generation has succeeded.
+
+
+## Streamed-forward synchronization optimization
+- The streamed transformer must not call `torch.cuda.synchronize()` or force a `.item()` readback after every block. CUDA operations on the current stream are already ordered; per-block host waits serialize CPU staging against GPU execution.
+- Keep the required seven-block/final host working-set trim and garbage-collection boundaries. Validate finite output once after the complete 30-block model evaluation rather than synchronizing for an activation check after every block.
+- The standalone 4 GB GTX 1650 path remains one-block-at-a-time; do not cache all dequantized FP16 transformer blocks in RAM or GPU memory.
