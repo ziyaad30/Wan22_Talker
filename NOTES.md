@@ -170,6 +170,23 @@ The Krea reference also describes bounded row-tile dequantization for large proj
 
 This policy is mandatory for the standalone low-VRAM execution path, including the initial baseline where the loader architecture permits it. If the existing GGUF backend prevents retaining mappings or staging individual blocks, document the exact limitation and adapt the backend rather than silently switching to full-model GPU residency.
 
+## Required sequential model-stage lifecycle — low VRAM
+
+The generation pipeline must avoid keeping the text encoder, VAE, and diffusion transformer resident together on the 4 GB GPU. Use explicit stage ownership and unload each component before the next stage:
+
+1. **Load text encoder** (UMT5 GGUF), encode the prompt, retain only the resulting text-conditioning embeddings, then unload the text encoder and release its runtime/context resources.
+2. **Load VAE only when input-image encoding is required.** For image-to-video / TI2V input, encode the source image into latent space, retain the latent, then unload the VAE before denoising. For pure text-to-video, skip this pre-sampling VAE stage entirely.
+3. **Run the sampler** with the Wan GGUF + FastWan LoRA using the existing sequential transformer-block staging and seven-block/final working-set trim policy. The text embeddings and optional input latent remain resident as conditioning; do not reload the text encoder or VAE during sampling.
+4. **Load VAE for final latent decoding**, decode the generated latent to video frames, then unload the VAE and release its runtime resources.
+
+The intended image-conditioned lifecycle is therefore:
+
+`Load text encoder → encode prompt → unload text encoder → load VAE → encode source image → unload VAE → run sampler → load VAE → decode video → unload VAE`
+
+For text-to-video, omit the first VAE load/encode/unload segment. The final VAE load is still required to decode the sampled latent.
+
+Keep stage boundaries explicit in logs and report elapsed time / peak VRAM per stage. Do not assume the approximate `lighttaew2_2.safetensors` asset is a full VAE; verify whether it is suitable for final decode or preview only before using it in this lifecycle.
+
 ## Performance and implementation constraints
 
 - Prioritize reusing the existing Q4_K_M GGUF and FastWan LoRA.
