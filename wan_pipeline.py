@@ -9,23 +9,17 @@ from wan_sampler import FASTWAN_SIGMAS, sample_fastwan_flow_lcm
 
 
 @torch.inference_mode()
-def denoise_text_to_video(
+def _denoise(
     initial_noise: torch.Tensor,
     text_embeddings: torch.Tensor,
     model_io,
     block_store,
     *,
-    sigmas: Sequence[float] = FASTWAN_SIGMAS,
-    seed: int = 1234,
-    progress: bool = True,
+    sigmas: Sequence[float],
+    seed: int,
+    progress: bool,
+    fixed_latents: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, dict]:
-    """
-    Run CFG-free Wan TI2V-5B text-to-video denoising with streamed blocks.
-
-    The text encoder must already be unloaded before this function is called.
-    The caller owns model_io/block_store lifetime and performs VAE decoding
-    after this function returns.
-    """
     if initial_noise.ndim != 5 or initial_noise.shape[0] != 1:
         raise ValueError("Expected single-video latent noise [1, 48, F, H, W]")
     if initial_noise.shape[1] != 48:
@@ -39,14 +33,46 @@ def denoise_text_to_video(
             f"Latents are on {initial_noise.device}, model is on {model_io.device}"
         )
 
+    image_tokens = 0
+    if fixed_latents is not None:
+        if fixed_latents.ndim != 5 or fixed_latents.shape[:2] != (1, 48):
+            raise ValueError("Image latent must have shape [1, 48, 1, H, W]")
+        if fixed_latents.shape[2] != 1:
+            raise ValueError("Image conditioning currently fixes exactly the first latent frame")
+        if fixed_latents.shape[-2:] != initial_noise.shape[-2:]:
+            raise ValueError("Image latent spatial size must match the video latent")
+        if fixed_latents.device != initial_noise.device:
+            raise ValueError("Image latent and initial noise must be on the same device")
+        if initial_noise.shape[2] < 1:
+            raise ValueError("Video latent must contain at least one frame")
+        if initial_noise.shape[-2] % 2 or initial_noise.shape[-1] % 2:
+            raise ValueError("Latent spatial dimensions must be divisible by 2")
+        image_tokens = (initial_noise.shape[-2] // 2) * (initial_noise.shape[-1] // 2)
+
     started = time.perf_counter()
     evaluations = 0
     block_summaries = []
 
     def predict_flow(latent: torch.Tensor, timestep: torch.Tensor) -> torch.Tensor:
         nonlocal evaluations
+        if fixed_latents is not None:
+            # Wan patch tokens are ordered frame-major, then spatially.
+            # The image's first-frame tokens use timestep 0; all later
+            # frame tokens use the current flow-matching sigma.
+            token_count = latent.shape[2] * (latent.shape[3] // 2) * (latent.shape[4] // 2)
+            token_timesteps = torch.full(
+                (latent.shape[0], token_count),
+                float(timestep[0].item()),
+                device=latent.device,
+                dtype=torch.float32,
+            )
+            token_timesteps[:, :image_tokens] = 0.0
+            model_timestep = token_timesteps
+        else:
+            model_timestep = timestep
+
         outputs, boundary_summary = model_io.forward_streamed(
-            latent, text_embeddings, timestep, block_store
+            latent, text_embeddings, model_timestep, block_store
         )
         if len(outputs) != 1:
             raise RuntimeError(f"Expected one video prediction, got {len(outputs)}")
@@ -65,6 +91,7 @@ def denoise_text_to_video(
         sigmas=sigmas,
         seed=seed,
         progress=progress,
+        fixed_latents=fixed_latents,
     )
     elapsed = time.perf_counter() - started
     expected = len(tuple(sigmas)) - 1
@@ -76,4 +103,44 @@ def denoise_text_to_video(
         "steps": evaluations,
         "elapsed_seconds": elapsed,
         "block_boundary_summaries": block_summaries,
+        "image_conditioned": fixed_latents is not None,
     }
+
+
+def denoise_text_to_video(
+    initial_noise: torch.Tensor,
+    text_embeddings: torch.Tensor,
+    model_io,
+    block_store,
+    *,
+    sigmas: Sequence[float] = FASTWAN_SIGMAS,
+    seed: int = 1234,
+    progress: bool = True,
+) -> tuple[torch.Tensor, dict]:
+    """CFG-free text-to-video denoising using streamed Wan transformer blocks."""
+    return _denoise(
+        initial_noise, text_embeddings, model_io, block_store,
+        sigmas=sigmas, seed=seed, progress=progress,
+    )
+
+
+def denoise_image_to_video(
+    initial_noise: torch.Tensor,
+    image_latent: torch.Tensor,
+    text_embeddings: torch.Tensor,
+    model_io,
+    block_store,
+    *,
+    sigmas: Sequence[float] = FASTWAN_SIGMAS,
+    seed: int = 1234,
+    progress: bool = True,
+) -> tuple[torch.Tensor, dict]:
+    """
+    CFG-free TI2V denoising with the first latent frame fixed to the TAE image
+    latent at every sampler step and its patch-token timestep held at zero.
+    """
+    return _denoise(
+        initial_noise, text_embeddings, model_io, block_store,
+        sigmas=sigmas, seed=seed, progress=progress,
+        fixed_latents=image_latent,
+    )
