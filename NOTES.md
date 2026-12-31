@@ -294,3 +294,13 @@ The reusable `tests/wan_runtime_test.py` now also estimates the largest transfor
 - Run the lightweight sampler unit test without loading the large model assets:
   `python tests\\wan_runtime_test.py --sampler-unit`
 - This unit test validates the sigma schedule, intermediate and terminal update equations, and exactly three single-pass model calls. It does not yet run the real Wan model or verify VAE output.
+
+## LightTAE validation and image-conditioned pipeline
+
+- [x] The local `python tests\\wan_runtime_test.py --vae-unit` passed: raw TAE image encode, strict LightTAE decoder checkpoint load, video decode, finite pixel range, and encode/decode geometry.
+- Fixed decoder `TGrow` routing to match LightX2V's temporal channel expansion and frame split.
+- Matched LightX2V's Wan2.2 tiny-TAE encoder contract: encoder returns raw TAE latents; Wan mean/std denormalization is a decoder input operation, not an encoder post-processing step.
+- Added `denoise_image_to_video()`: it fixes the first latent frame to the encoded image latent after every sampler update and sets the first-frame spatial patch-token timesteps to zero. Other frame tokens receive the current `sigma * 1000`.
+- The text-to-video path remains available through `denoise_text_to_video()`; both paths use one conditional streamed forward per step and the existing 3–8 step schedules.
+- Extended the existing `--pipeline-unit` test to verify both T2V and I2V behavior, first-frame preservation, per-token timestep layout, and 3/8-step T2V coverage.
+- Next local validation: `python tests\\wan_runtime_test.py --pipeline-unit`. Then proceed to the actual T2V generation entry point and end-to-end MP4 validation.
