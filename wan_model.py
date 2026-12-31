@@ -147,6 +147,68 @@ class WanModelIO:
             outputs.append(sample.float())
         return outputs
 
+    def forward_streamed(
+        self,
+        latents: torch.Tensor,
+        text_embeddings: torch.Tensor,
+        timesteps: torch.Tensor,
+        block_store,
+        trim_interval: int = 7,
+    ) -> tuple[list[torch.Tensor], str]:
+        """Run the complete Wan backbone while staging one transformer block at a time."""
+        import gc
+        from wan_block import WanTransformerBlock, make_wan_freqs
+        from wan_weights import BlockBoundaryManager, ConsoleProgress
+
+        state = self.forward_io(latents, text_embeddings, timesteps)
+        block_ids = block_store.block_ids
+        if len(block_ids) != 30 or block_ids != list(range(30)):
+            raise RuntimeError(f"Expected Wan TI2V-5B blocks 0-29, found {block_ids}")
+
+        freqs = make_wan_freqs(1024).to(self.device)
+        boundary = BlockBoundaryManager(interval=trim_interval)
+        progress = ConsoleProgress(len(block_ids), "Wan transformer")
+
+        with torch.inference_mode():
+            for number, block_index in enumerate(block_ids, start=1):
+                staged = block_store.load_block(
+                    block_index, device=self.device, dtype=self.w["patch_embedding.weight"].dtype
+                )
+                runner = WanTransformerBlock(block_index, staged)
+                state["tokens"] = runner.forward(
+                    state["tokens"],
+                    state["block_modulation"],
+                    state["seq_lens"],
+                    state["grid_sizes"],
+                    freqs,
+                    state["context"],
+                    None,
+                )
+                torch.cuda.synchronize(self.device)
+
+                del runner
+                staged.clear()
+                del staged
+                trimmed = boundary.complete({}, total_blocks=len(block_ids))
+                progress.update(
+                    number,
+                    detail=f"block {block_index} complete"
+                    + (" | working-set trim" if trimmed else ""),
+                )
+                if not torch.isfinite(state["tokens"]).all().item():
+                    raise RuntimeError(
+                        f"Non-finite activation after transformer block {block_index}"
+                    )
+
+            prediction = self.output_head(
+                state["tokens"], state["time_embedding"]
+            )
+            output_latents = self.unpatchify(prediction, state["grid_sizes"])
+
+        del state, prediction, freqs
+        gc.collect()
+        return output_latents, boundary.summary()
+
     def forward_io(
         self,
         latents: torch.Tensor,
