@@ -70,9 +70,9 @@ Keep both paths configurable in the standalone application. Do not move, rename,
 - FastWan flow-LCM sampler supports configurable 3–8 steps; the original 3-step schedule remains the default and unchanged.
 - `wan_pipeline.py` connects the sampler to `WanModelIO.forward_streamed()`: one full 30-block streamed model evaluation per sampling step, with no unconditional CFG pass.
 - `tests/wan_runtime_test.py --pipeline-unit` passed at 3 and 8 steps without loading model assets.
-- The user's `lighttaew2_2.safetensors` is a Wan2.2 LightTAE decoder checkpoint, not a standalone image encoder. The original Wan2.2 VAE encoder remains necessary for I2V. The LightX2V implementation confirms the decoder checkpoint is loaded into the TAE decoder module only.
-- Added `wan_vae.py`, a standalone low-memory LightTAE decoder implementation, plus `--vae-unit` to smoke-test the actual local checkpoint on CPU.
-- Next: run the LightTAE checkpoint test; then implement original Wan2.2 VAE image encoding and I2V first-frame conditioning. T2V/I2V MP4s must both be verified before TalkVerse.
+- The user's `lighttaew2_2.safetensors` is the LightTAE decoder-only checkpoint loaded into the TAE decoder module. The separate existing `C:\\Users\\User\\PycharmProjects\\pythonProject\\models\\vae\\lighttaew2_2.pth` is the full 128-tensor TAE checkpoint (encoder + decoder; 43.56 MiB FP32 storage) and can provide the 48-channel Wan2.2 image latent for I2V. This avoids requiring the separate multi-GiB original Wan2.2 VAE, subject to validating its latent output and normalization.
+- Added `wan_vae.py` with standalone LightTAE decoder and TAE image encoder implementations. `--vae-unit` loads the user's `.pth` encoder and `.safetensors` decoder, checks 48-channel latent geometry, and runs a CPU encode/decode smoke test.
+- Next: run `--vae-unit`; then wire TAE image encoding and correct first-frame latent/timestep conditioning into the denoiser. T2V/I2V MP4s must both be verified before TalkVerse.
 
 
 - FastWan flow-LCM sampler supports configurable 3–8 steps; the original 3-step schedule remains the default and unchanged.
