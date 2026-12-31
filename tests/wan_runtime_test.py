@@ -93,7 +93,7 @@ def main() -> int:
             def __init__(self):
                 self.calls = []
             def forward_streamed(self, latent, context, timestep, block_store):
-                self.calls.append(float(timestep[0].item()))
+                self.calls.append(float(timestep.reshape(-1)[0].item()))
                 return [torch.zeros_like(latent[0])], "unit-test trim summary"
 
         noise = torch.randn(1, 48, 1, 2, 2, generator=torch.Generator().manual_seed(7))
