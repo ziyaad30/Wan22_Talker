@@ -20,6 +20,7 @@ def main() -> int:
     parser.add_argument("--cpu-only", action="store_true", help="Skip the CUDA staging/LoRA smoke test")
     parser.add_argument("--stage-block", type=int, default=None, help="Load one complete GGUF transformer block and apply all matching FastWan deltas")
     parser.add_argument("--forward-block", type=int, default=None, help="Run one real staged Wan transformer block with synthetic inputs")
+    parser.add_argument("--forward-all", action="store_true", help="Run all transformer blocks sequentially and verify 7-block/final host working-set trims")
     args = parser.parse_args()
 
     if not args.gguf.is_file() or not args.lora.is_file():
@@ -246,6 +247,67 @@ def main() -> int:
                 del output, x, modulation, context, seq_lens, context_lens, grid_sizes, freqs, runner
                 staged.clear()
                 del staged
+                torch.cuda.synchronize()
+                gc.collect()
+
+        if args.forward_all:
+            import gc
+            import sys
+            import torch
+            sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+            from wan_weights import WanGGUFBlockStore, BlockBoundaryManager
+            from wan_block import WanTransformerBlock, make_wan_freqs
+
+            if not torch.cuda.is_available():
+                raise RuntimeError("CUDA is required for --forward-all")
+
+            device = torch.device("cuda")
+            batch, seq_len, context_len = 1, 8, 12
+            x = torch.randn(batch, seq_len, 3072, device=device, dtype=torch.float16)
+            modulation = torch.randn(batch, seq_len, 6, 3072, device=device, dtype=torch.float32)
+            context = torch.randn(batch, context_len, 3072, device=device, dtype=torch.float16)
+            seq_lens = torch.tensor([seq_len], device=device, dtype=torch.long)
+            context_lens = torch.tensor([context_len], device=device, dtype=torch.long)
+            grid_sizes = torch.tensor([[2, 2, 2]], device=device, dtype=torch.long)
+            freqs = make_wan_freqs(1024).to(device)
+            boundary = BlockBoundaryManager(interval=7)
+
+            with WanGGUFBlockStore(args.gguf, args.lora, lora_strength=1.0) as store:
+                block_ids = store.block_ids
+                if len(block_ids) != 30 or block_ids != list(range(30)):
+                    raise RuntimeError(f"Expected 30 consecutive blocks 0-29, found {block_ids}")
+
+                with torch.inference_mode():
+                    for block_index in block_ids:
+                        staged = store.load_block(block_index, device=device, dtype=torch.float16)
+                        runner = WanTransformerBlock(block_index, staged)
+                        x = runner.forward(
+                            x, modulation, seq_lens, grid_sizes, freqs, context, context_lens
+                        )
+                        torch.cuda.synchronize()
+
+                        # Release every reference to this block's temporary CUDA weights
+                        # before asking Windows to trim the process working set.
+                        del runner
+                        staged.clear()
+                        del staged
+                        gc.collect()
+                        trimmed = boundary.complete({}, total_blocks=len(block_ids))
+
+                        if not torch.isfinite(x).all().item():
+                            raise RuntimeError(f"Non-finite activation after block {block_index}")
+                        if trimmed:
+                            say("TRIM BOUNDARY", f"after block {block_index + 1}")
+
+                expected_trims = 5  # after 7, 14, 21, 28, and final block 30
+                if boundary.trim_events != expected_trims:
+                    raise RuntimeError(
+                        f"Expected {expected_trims} trim events, got {boundary.trim_events}"
+                    )
+                say("FULL BLOCK FORWARD", f"PASS | {len(block_ids)} blocks | output={tuple(x.shape)}")
+                say("Working-set policy", boundary.summary())
+                say("Expected boundaries", "7, 14, 21, 28, 30")
+                del x, modulation, context, seq_lens, context_lens, grid_sizes, freqs
                 torch.cuda.synchronize()
                 gc.collect()
 
