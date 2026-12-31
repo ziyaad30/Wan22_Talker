@@ -172,6 +172,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--frames", type=int, default=17)
     parser.add_argument("--fps", type=int, default=16)
     parser.add_argument("--steps", type=int, choices=range(3, 9), default=3)
+    parser.add_argument(
+        "--block-trim-interval", type=int, default=7,
+        help="Run a Windows working-set trim after this many completed transformer blocks (default: 7)",
+    )
     parser.add_argument("--seed", type=int, default=1234)
     parser.add_argument("--lora-strength", type=float, default=1.0)
     parser.add_argument("--output", type=Path, default=Path("outputs/wan22.mp4"))
@@ -184,6 +188,8 @@ def parse_args() -> argparse.Namespace:
         parser.error("--frames and --fps must be positive")
     if not 0.0 <= args.lora_strength <= 4.0:
         parser.error("--lora-strength must be between 0 and 4")
+    if args.block_trim_interval < 1:
+        parser.error("--block-trim-interval must be at least 1")
     if not torch.cuda.is_available():
         parser.error("CUDA is required for standalone Wan2.2 generation")
     for path, label in (
@@ -211,6 +217,7 @@ def main() -> int:
     say("Output geometry", f"{args.width}x{args.height} | {args.frames} frames requested @ {args.fps} fps")
     say("Latent geometry", f"[1,48,{latent_frames},{latent_height},{latent_width}]")
     say("FastWan", f"{args.steps} steps | LoRA strength {args.lora_strength:g}")
+    say("Block trim interval", f"every {args.block_trim_interval} completed blocks")
     say("Sigma schedule", ", ".join(f"{value:.6g}" for value in sigmas))
 
     started = time.perf_counter()
@@ -249,12 +256,14 @@ def main() -> int:
             sampled, summary = denoise_image_to_video(
                 initial_noise, image_cuda, text_cuda, model_io, store,
                 sigmas=sigmas, seed=args.seed, progress=True,
+                trim_interval=args.block_trim_interval,
             )
             del image_cuda
         else:
             sampled, summary = denoise_text_to_video(
                 initial_noise, text_cuda, model_io, store,
                 sigmas=sigmas, seed=args.seed, progress=True,
+                trim_interval=args.block_trim_interval,
             )
         torch.cuda.synchronize()
         sampled_cpu = sampled.detach().to(device="cpu", dtype=torch.float32)
