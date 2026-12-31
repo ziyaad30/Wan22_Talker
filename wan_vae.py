@@ -116,8 +116,8 @@ class Wan22LightTAEDecoder(nn.Module):
     Standalone LightTAE Wan2.2 decoder.
 
     Checkpoint loading follows the public LightX2V TAEHV decoder layout:
-    only the 'decoder.*' safetensors entries are loaded. This is a decoder,
-    not an image encoder. I2V image encoding uses the original Wan2.2 VAE.
+    only the 'decoder.*' safetensors entries are loaded. This module decodes Wan2.2 latents. The paired Wan22TAEEncoder uses the same
+    user-provided LightTAE checkpoint for image conditioning.
     """
 
     def __init__(
