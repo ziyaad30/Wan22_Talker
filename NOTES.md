@@ -71,7 +71,7 @@ Keep both paths configurable in the standalone application. Do not move, rename,
 - `wan_pipeline.py` connects the sampler to `WanModelIO.forward_streamed()`: one full 30-block streamed model evaluation per sampling step, with no unconditional CFG pass.
 - `tests/wan_runtime_test.py --pipeline-unit` passed at 3 and 8 steps without loading model assets.
 - The user's `lighttaew2_2.safetensors` is the LightTAE decoder-only checkpoint loaded into the TAE decoder module. The separate existing `C:\\Users\\User\\PycharmProjects\\pythonProject\\models\\vae\\lighttaew2_2.pth` is the full 128-tensor TAE checkpoint (encoder + decoder; 43.56 MiB FP32 storage) and can provide the 48-channel Wan2.2 image latent for I2V. This avoids requiring the separate multi-GiB original Wan2.2 VAE, subject to validating its latent output and normalization.
-- Added `wan_vae.py` with standalone LightTAE decoder and TAE image encoder implementations. `--vae-unit` loads the user's `.pth` encoder and `.safetensors` decoder, checks 48-channel latent geometry, and runs a CPU encode/decode smoke test.
+- Added `wan_vae.py` with standalone LightTAE decoder and TAE image encoder implementations. `--vae-unit` loads the user's `lighttaew2_2.safetensors` asset for encoding and decoding, checks 48-channel latent geometry, and runs a CPU encode/decode smoke test.
 - Next: run `--vae-unit`; then wire TAE image encoding and correct first-frame latent/timestep conditioning into the denoiser. T2V/I2V MP4s must both be verified before TalkVerse.
 
 
