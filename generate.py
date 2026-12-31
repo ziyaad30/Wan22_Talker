@@ -8,7 +8,6 @@ import shutil
 import subprocess
 import sys
 import time
-from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -58,10 +57,16 @@ def resolve_seed(seed: int) -> int:
     return random.randint(0, 2**32 - 1) if seed == -1 else seed
 
 
-def make_output_path(output: Path) -> Path:
-    """Always save as video_<Unix timestamp in milliseconds>.mp4."""
+def make_output_path(output_dir: Path) -> Path:
+    """Create a fresh video_<Unix timestamp>.mp4 path inside the output directory."""
+    output_dir.mkdir(parents=True, exist_ok=True)
     timestamp = time.time_ns() // 1_000_000
-    return output.parent / f"video_{timestamp}.mp4"
+    output = output_dir / f"video_{timestamp}.mp4"
+    suffix = 1
+    while output.exists():
+        output = output_dir / f"video_{timestamp}_{suffix}.mp4"
+        suffix += 1
+    return output
 
 
 def release_cuda_stage() -> None:
@@ -251,7 +256,12 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--seed", type=int, default=-1, help="Random seed (-1 = generate a fresh random 32-bit seed)")
     parser.add_argument("--lora-strength", type=float, default=1.0)
-    parser.add_argument("--output", type=Path, default=Path("outputs/wan22.mp4"))
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=Path("outputs"),
+        help="Directory for generated video_<Unix timestamp>.mp4 files",
+    )
     parser.add_argument("--ffmpeg", default="ffmpeg", help="ffmpeg executable or full path")
     args = parser.parse_args()
 
@@ -283,7 +293,7 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     args = parse_args()
     args.seed = resolve_seed(args.seed)
-    args.output = make_output_path(args.output)
+    args.output = make_output_path(args.output_dir)
     device = torch.device("cuda")
     latent_height, latent_width = args.height // 16, args.width // 16
     latent_frames = (args.frames - 1 + 3) // 4 + 1
