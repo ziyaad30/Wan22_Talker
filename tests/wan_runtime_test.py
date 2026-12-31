@@ -47,12 +47,20 @@ def main() -> int:
         def dummy_predict(latent, timestep):
             calls.append(float(timestep[0].item()))
             return torch.zeros_like(latent)
-        def zero_noise(shape, device, dtype, generator):
-            return torch.zeros(shape, device=device, dtype=dtype)
         result = sample_fastwan_flow_lcm(
             sample, dummy_predict, seed=1234, progress=False
         )
-        expected = (1.0 - 0.757) * (1.0 - 0.522)
+        # The sampler deliberately injects fresh noise at the two
+        # non-terminal LCM transitions. Reproduce that seeded trajectory.
+        expected = sample.clone()
+        expected_generator = torch.Generator(device=sample.device)
+        expected_generator.manual_seed(1234)
+        for sigma_next in schedule[1:-1]:
+            expected_noise = torch.randn(
+                expected.shape, device=expected.device,
+                dtype=torch.float32, generator=expected_generator,
+            )
+            expected = expected * (1.0 - sigma_next) + expected_noise * sigma_next
         if calls != [1000.0, 757.0, 522.0]:
             raise RuntimeError(f"Expected exactly three single-pass calls, got {calls}")
         if not torch.allclose(result, torch.full_like(sample, expected), atol=1e-6):
