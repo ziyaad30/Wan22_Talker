@@ -27,13 +27,27 @@ def main() -> int:
     parser.add_argument("--pipeline-unit", action="store_true", help="Unit-test the sampler-to-streamed-model pipeline adapter without model files")
     parser.add_argument("--vae-unit", action="store_true", help="Load and smoke-test the local Wan2.2 LightTAE decoder on CPU")
     parser.add_argument("--lighttae", type=Path, default=Path(r"C:\Users\User\PycharmProjects\pythonProject\models\vae_approx\lighttaew2_2.safetensors"))
+    parser.add_argument("--tae-encoder", type=Path, default=Path(r"C:\Users\User\PycharmProjects\pythonProject\models\vae\lighttaew2_2.pth"))
     args = parser.parse_args()
 
     if args.vae_unit:
         import sys
         import torch
         sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-        from wan_vae import Wan22LightTAEDecoder
+        from wan_vae import Wan22LightTAEDecoder, Wan22TAEEncoder
+
+        encoder = Wan22TAEEncoder(
+            args.tae_encoder, device="cpu", dtype=torch.float32
+        )
+        image = torch.full((1, 3, 16, 16), 0.5, dtype=torch.float32)
+        image_latent = encoder.encode_image(image)
+        expected_latent = (1, 48, 1, 1, 1)
+        if tuple(image_latent.shape) != expected_latent:
+            raise RuntimeError(
+                f"TAE encoder shape {tuple(image_latent.shape)} != {expected_latent}"
+            )
+        if not torch.isfinite(image_latent).all():
+            raise RuntimeError("TAE encoder produced non-finite latents")
 
         decoder = Wan22LightTAEDecoder(
             args.lighttae, device="cpu", dtype=torch.float32, need_scaled=True
@@ -49,7 +63,14 @@ def main() -> int:
             raise RuntimeError("LightTAE produced non-finite pixels")
         if frames.min().item() < 0.0 or frames.max().item() > 1.0:
             raise RuntimeError("LightTAE output is outside [0,1]")
-        say("WAN22 LIGHTTAE", "PASS | checkpoint loaded strictly | causal decoder")
+        reconstructed = decoder.decode(image_latent)
+        if tuple(reconstructed.shape) != (1, 1, 3, 16, 16):
+            raise RuntimeError(
+                f"TAE encode/decode geometry mismatch: {tuple(reconstructed.shape)}"
+            )
+        say("WAN22 TAE ENCODER", "PASS | 48-channel normalized image latent")
+        say("Image latent shape", tuple(image_latent.shape))
+        say("WAN22 LIGHTTAE", "PASS | strict decoder checkpoint load")
         say("Decoded test shape", tuple(frames.shape))
         say("Pixel range", f"{frames.min().item():.4f} .. {frames.max().item():.4f}")
         say("OVERALL", "PASS")
