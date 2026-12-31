@@ -97,6 +97,8 @@ def inspect_gguf(path: Path, label: str):
             if key.startswith(("general.", "wan.", "clip.", "t5.")):
                 field = reader.fields[key]
                 value = getattr(field, "contents", None)
+                if callable(value):
+                    value = value()
                 if value is None:
                     value = getattr(field, "data", None)
                 if hasattr(value, "tolist"):
@@ -118,7 +120,7 @@ def inspect_gguf(path: Path, label: str):
             match = re.search(r"(?:blocks|layers)\.(\d+)", name)
             if match:
                 blocks.add(int(match.group(1)))
-            if len(samples) < 18:
+            if len(samples) < 6:
                 shape = tuple(int(x) for x in tensor.shape)
                 samples.append((name, shape, str(ttype)))
 
@@ -182,7 +184,7 @@ def main():
     parser.add_argument("--lora", type=Path, default=DEFAULTS["lora"])
     parser.add_argument("--vae", type=Path, default=DEFAULTS["vae"])
     parser.add_argument("--text", type=Path, default=DEFAULTS["text"])
-    parser.add_argument("--sample-limit", type=int, default=16)
+    parser.add_argument("--sample-limit", type=int, default=6)
     args = parser.parse_args()
 
     print("Wan22_Talker reusable asset probe")
