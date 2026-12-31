@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import argparse
 import gc
+import random
 import shutil
 import subprocess
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -26,6 +28,27 @@ DEFAULT_TEXT_ENCODER = Path(
 
 def say(label: str, value: object) -> None:
     print(f"{label:<22} {value}", flush=True)
+
+
+def resolve_seed(seed: int) -> int:
+    """Resolve -1 to a fresh unsigned 32-bit seed; preserve explicit seeds."""
+    return random.randint(0, 2**32 - 1) if seed == -1 else seed
+
+
+def choose_output_path(output: Path) -> Path:
+    """Avoid overwriting an existing MP4, which may still be open in a player."""
+    if not output.exists():
+        return output
+
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    candidate = output.with_name(f"{output.stem}_{timestamp}{output.suffix}")
+    counter = 1
+    while candidate.exists():
+        candidate = output.with_name(
+            f"{output.stem}_{timestamp}_{counter}{output.suffix}"
+        )
+        counter += 1
+    return candidate
 
 
 def release_cuda_stage() -> None:
@@ -203,7 +226,7 @@ def parse_args() -> argparse.Namespace:
         "--block-trim-interval", type=int, default=7,
         help="Run a Windows working-set trim after this many completed transformer blocks (default: 7)",
     )
-    parser.add_argument("--seed", type=int, default=1234)
+    parser.add_argument("--seed", type=int, default=-1, help="Random seed (-1 = generate a fresh random 32-bit seed)")
     parser.add_argument("--lora-strength", type=float, default=1.0)
     parser.add_argument("--output", type=Path, default=Path("outputs/wan22.mp4"))
     parser.add_argument("--ffmpeg", default="ffmpeg", help="ffmpeg executable or full path")
@@ -213,6 +236,8 @@ def parse_args() -> argparse.Namespace:
         parser.error("--width and --height must be positive multiples of 32")
     if args.frames < 1 or args.fps < 1:
         parser.error("--frames and --fps must be positive")
+    if args.seed != -1 and not 0 <= args.seed <= 2**32 - 1:
+        parser.error("--seed must be -1 or an unsigned 32-bit integer")
     if not 0.0 <= args.lora_strength <= 4.0:
         parser.error("--lora-strength must be between 0 and 4")
     if args.block_trim_interval < 1:
@@ -234,6 +259,8 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> int:
     args = parse_args()
+    args.seed = resolve_seed(args.seed)
+    args.output = choose_output_path(args.output)
     device = torch.device("cuda")
     latent_height, latent_width = args.height // 16, args.width // 16
     latent_frames = (args.frames - 1 + 3) // 4 + 1
@@ -241,6 +268,7 @@ def main() -> int:
     timings: dict[str, float] = {}
 
     say("Mode", "I2V" if args.image else "T2V")
+    say("Seed", args.seed)
     say("Output geometry", f"{args.width}x{args.height} | {args.frames} frames requested @ {args.fps} fps")
     say("Latent geometry", f"[1,48,{latent_frames},{latent_height},{latent_width}]")
     say("FastWan", f"{args.steps} steps | LoRA strength {args.lora_strength:g}")
