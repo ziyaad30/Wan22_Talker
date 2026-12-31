@@ -189,8 +189,9 @@ class WanModelIO:
                     state["context"],
                     None,
                 )
-                torch.cuda.synchronize(self.device)
-
+                # CUDA work is already ordered on the current stream. Do not
+                # force the CPU to wait after every block; the seven-block
+                # host trim boundaries provide the required memory checkpoints.
                 del runner
                 staged.clear()
                 del staged
@@ -202,15 +203,17 @@ class WanModelIO:
                     progress.update(number, detail=detail)
                 else:
                     progress_callback(block_index, detail)
-                if not torch.isfinite(state["tokens"]).all().item():
-                    raise RuntimeError(
-                        f"Non-finite activation after transformer block {block_index}"
-                    )
-
             prediction = self.output_head(
                 state["tokens"], state["time_embedding"]
             )
             output_latents = self.unpatchify(prediction, state["grid_sizes"])
+            # Check the completed model evaluation once. Calling .item() after
+            # every block synchronizes the CPU with CUDA 30 times per step.
+            finite_flags = torch.stack([
+                torch.isfinite(sample).all() for sample in output_latents
+            ])
+            if not finite_flags.all().item():
+                raise RuntimeError("Wan transformer evaluation produced non-finite output latents")
 
         del state, prediction, freqs
         gc.collect()
