@@ -24,7 +24,45 @@ def main() -> int:
     parser.add_argument("--model-io", action="store_true", help="Test Wan patch/text/time embeddings, output head, and unpatchify")
     parser.add_argument("--forward-model", action="store_true", help="Run model I/O plus all 30 streamed transformer blocks and output head")
     parser.add_argument("--sampler-unit", action="store_true", help="Unit-test configurable 3–8-step FastWan flow-LCM schedules without loading model files")
+    parser.add_argument("--pipeline-unit", action="store_true", help="Unit-test the sampler-to-streamed-model pipeline adapter without model files")
     args = parser.parse_args()
+
+    if args.pipeline_unit:
+        import sys
+        import torch
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from wan_pipeline import denoise_text_to_video
+        from wan_sampler import fastwan_sigmas_for_steps
+
+        class FakeModelIO:
+            device = torch.device("cpu")
+            def __init__(self):
+                self.calls = []
+            def forward_streamed(self, latent, context, timestep, block_store):
+                self.calls.append(float(timestep[0].item()))
+                return [torch.zeros_like(latent[0])], "unit-test trim summary"
+
+        noise = torch.randn(1, 48, 1, 2, 2, generator=torch.Generator().manual_seed(7))
+        context = torch.zeros(1, 4, 4096)
+        for steps in (3, 8):
+            fake_model = FakeModelIO()
+            result, info = denoise_text_to_video(
+                noise, context, fake_model, object(),
+                sigmas=fastwan_sigmas_for_steps(steps),
+                seed=99, progress=False,
+            )
+            if result.shape != noise.shape or not torch.isfinite(result).all():
+                raise RuntimeError(f"{steps}-step pipeline returned invalid latent output")
+            if len(fake_model.calls) != steps or info["steps"] != steps:
+                raise RuntimeError(
+                    f"{steps}-step pipeline invoked model {len(fake_model.calls)} times"
+                )
+            if len(info["block_boundary_summaries"]) != steps:
+                raise RuntimeError("Missing per-evaluation block boundary summaries")
+        say("WAN PIPELINE ADAPTER", "PASS | streamed model adapter | 3 and 8 steps")
+        say("CFG-free calls", "one streamed forward per sampling step")
+        say("OVERALL", "PASS")
+        return 0
 
     if args.sampler_unit:
         import sys
