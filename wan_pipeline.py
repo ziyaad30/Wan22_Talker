@@ -6,6 +6,7 @@ from typing import Sequence
 import torch
 
 from wan_sampler import FASTWAN_SIGMAS, sample_fastwan_flow_lcm
+from wan_weights import ConsoleProgress
 
 
 @torch.inference_mode()
@@ -52,6 +53,8 @@ def _denoise(
     started = time.perf_counter()
     evaluations = 0
     block_summaries = []
+    total_steps = len(tuple(sigmas)) - 1
+    overall_progress = ConsoleProgress(total_steps * 30, f"Denoise {total_steps} steps") if progress else None
 
     def predict_flow(latent: torch.Tensor, timestep: torch.Tensor) -> torch.Tensor:
         nonlocal evaluations
@@ -71,9 +74,25 @@ def _denoise(
         else:
             model_timestep = timestep
 
-        outputs, boundary_summary = model_io.forward_streamed(
-            latent, text_embeddings, model_timestep, block_store
-        )
+        step_number = evaluations + 1
+
+        def report_block(block_index: int, detail: str) -> None:
+            if overall_progress is not None:
+                completed = (step_number - 1) * 30 + block_index + 1
+                overall_progress.update(
+                    completed,
+                    detail=f"step {step_number}/{total_steps} | {detail}",
+                )
+
+        if overall_progress is not None:
+            outputs, boundary_summary = model_io.forward_streamed(
+                latent, text_embeddings, model_timestep, block_store,
+                progress_callback=report_block,
+            )
+        else:
+            outputs, boundary_summary = model_io.forward_streamed(
+                latent, text_embeddings, model_timestep, block_store
+            )
         if len(outputs) != 1:
             raise RuntimeError(f"Expected one video prediction, got {len(outputs)}")
         prediction = outputs[0].unsqueeze(0)
@@ -90,7 +109,7 @@ def _denoise(
         predict_flow,
         sigmas=sigmas,
         seed=seed,
-        progress=progress,
+        progress=False,
         fixed_latents=fixed_latents,
     )
     elapsed = time.perf_counter() - started
