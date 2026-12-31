@@ -77,6 +77,7 @@ def sample_fastwan_flow_lcm(
     sigmas: Sequence[float] = FASTWAN_SIGMAS,
     seed: int = 1234,
     progress: bool = True,
+    fixed_latents: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """
     Configurable FastWan flow-LCM sampler (3–8 steps).
@@ -90,6 +91,14 @@ def sample_fastwan_flow_lcm(
         raise ValueError("Expected initial noise [B, 48, F, H, W]")
 
     sample = initial_noise.to(dtype=torch.float32)
+    fixed = None
+    if fixed_latents is not None:
+        if fixed_latents.ndim != 5 or fixed_latents.shape[:2] != sample.shape[:2]:
+            raise ValueError("fixed_latents must be [B, 48, fixed_frames, H, W]")
+        if fixed_latents.shape[-2:] != sample.shape[-2:] or not 1 <= fixed_latents.shape[2] <= sample.shape[2]:
+            raise ValueError("fixed_latents spatial/frame dimensions do not fit the sample")
+        fixed = fixed_latents.to(device=sample.device, dtype=sample.dtype)
+        sample[:, :, :fixed.shape[2]] = fixed
     generator = torch.Generator(device=sample.device)
     generator.manual_seed(int(seed))
     started = time.perf_counter()
@@ -117,6 +126,8 @@ def sample_fastwan_flow_lcm(
                 generator=generator,
             )
         sample = flow_lcm_step(sample, flow, sigma, sigma_next, noise)
+        if fixed is not None:
+            sample[:, :, :fixed.shape[2]] = fixed
 
         if progress:
             elapsed = time.perf_counter() - started
