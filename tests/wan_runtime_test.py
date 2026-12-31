@@ -30,11 +30,13 @@ def main() -> int:
         import sys
         import torch
         sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-        from wan_sampler import FASTWAN_SIGMAS, flow_lcm_step, sample_fastwan_flow_lcm
+        from wan_sampler import (
+            FASTWAN_SIGMAS, MIN_FASTWAN_STEPS, MAX_FASTWAN_STEPS,
+            fastwan_sigmas_for_steps, flow_lcm_step, sample_fastwan_flow_lcm,
+        )
 
-        schedule = FASTWAN_SIGMAS
-        if schedule != (1.0, 0.757, 0.522, 0.0):
-            raise RuntimeError("Unexpected FastWan sigma preset")
+        if FASTWAN_SIGMAS != (1.0, 0.757, 0.522, 0.0):
+            raise RuntimeError("The original 3-step FastWan preset changed")
         sample = torch.ones(1, 48, 1, 2, 2, dtype=torch.float32)
         zero = torch.zeros_like(sample)
         stepped = flow_lcm_step(sample, zero, 1.0, 0.5, zero)
@@ -43,31 +45,45 @@ def main() -> int:
         final = flow_lcm_step(sample, zero, 0.5, 0.0)
         if not torch.equal(final, sample):
             raise RuntimeError("Flow-LCM terminal update is incorrect")
-        calls = []
-        def dummy_predict(latent, timestep):
-            calls.append(float(timestep[0].item()))
-            return torch.zeros_like(latent)
-        result = sample_fastwan_flow_lcm(
-            sample, dummy_predict, seed=1234, progress=False
-        )
-        # The sampler deliberately injects fresh noise at the two
-        # non-terminal LCM transitions. Reproduce that seeded trajectory.
-        expected = sample.clone()
-        expected_generator = torch.Generator(device=sample.device)
-        expected_generator.manual_seed(1234)
-        for sigma_next in schedule[1:-1]:
-            expected_noise = torch.randn(
-                expected.shape, device=expected.device,
-                dtype=torch.float32, generator=expected_generator,
+
+        tested = {}
+        for steps in range(MIN_FASTWAN_STEPS, MAX_FASTWAN_STEPS + 1):
+            schedule = fastwan_sigmas_for_steps(steps)
+            if len(schedule) != steps + 1 or schedule[0] != 1.0 or schedule[-1] != 0.0:
+                raise RuntimeError(f"Invalid {steps}-step sigma schedule: {schedule}")
+            if any(schedule[i] <= schedule[i + 1] for i in range(len(schedule) - 1)):
+                raise RuntimeError(f"Non-descending {steps}-step schedule: {schedule}")
+
+            calls = []
+            def dummy_predict(latent, timestep):
+                calls.append(float(timestep[0].item()))
+                return torch.zeros_like(latent)
+
+            result = sample_fastwan_flow_lcm(
+                sample, dummy_predict, sigmas=schedule, seed=1234, progress=False
             )
-            expected = expected * (1.0 - sigma_next) + expected_noise * sigma_next
-        if calls != [1000.0, 757.0, 522.0]:
-            raise RuntimeError(f"Expected exactly three single-pass calls, got {calls}")
-        if not torch.allclose(result, expected, atol=1e-6):
-            raise RuntimeError("Three-step flow-LCM trajectory is incorrect")
-        say("FASTWAN SAMPLER", "PASS | 3 steps | CFG-free single pass | flow-LCM")
-        say("Sigma schedule", schedule)
-        say("Model timesteps", calls)
+            expected = sample.clone()
+            expected_generator = torch.Generator(device=sample.device)
+            expected_generator.manual_seed(1234)
+            for sigma_next in schedule[1:-1]:
+                expected_noise = torch.randn(
+                    expected.shape, device=expected.device,
+                    dtype=torch.float32, generator=expected_generator,
+                )
+                expected = expected * (1.0 - sigma_next) + expected_noise * sigma_next
+            expected_calls = [sigma * 1000.0 for sigma in schedule[:-1]]
+            if calls != expected_calls:
+                raise RuntimeError(
+                    f"{steps}-step sampler made {len(calls)} calls, expected {steps}"
+                )
+            if not torch.allclose(result, expected, atol=1e-6):
+                raise RuntimeError(f"{steps}-step flow-LCM trajectory is incorrect")
+            tested[steps] = schedule
+
+        say("FASTWAN SAMPLER", f"PASS | {MIN_FASTWAN_STEPS}-{MAX_FASTWAN_STEPS} steps | CFG-free single pass")
+        say("3-step preset", FASTWAN_SIGMAS)
+        say("8-step schedule", tested[MAX_FASTWAN_STEPS])
+        say("Model evaluations", "exactly one per step; verified for 3 through 8")
         say("OVERALL", "PASS")
         return 0
 
