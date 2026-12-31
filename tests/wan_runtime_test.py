@@ -1,0 +1,128 @@
+from __future__ import annotations
+
+import argparse
+from collections import Counter
+from pathlib import Path
+
+DEFAULT_GGUF = Path(r"C:\Users\User\PycharmProjects\pythonProject\models\diffusion_models\Wan2.2-TI2V-5B-Q4_K_M.gguf")
+DEFAULT_LORA = Path(r"C:\Users\User\PycharmProjects\pythonProject\models\loras\Wan2_2_5B_FastWanFullAttn_lora_rank_128_bf16.safetensors")
+
+
+def say(label: str, value: object) -> None:
+    print(f"{label:<22} {value}")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Check Wan GGUF dequantization and FastWan LoRA compatibility.")
+    parser.add_argument("--gguf", type=Path, default=DEFAULT_GGUF)
+    parser.add_argument("--lora", type=Path, default=DEFAULT_LORA)
+    parser.add_argument("--tensor", default="blocks.0.cross_attn.k.weight")
+    args = parser.parse_args()
+
+    if not args.gguf.is_file() or not args.lora.is_file():
+        say("ERROR", "GGUF or LoRA file is missing")
+        return 2
+
+    try:
+        import gguf
+        from safetensors import safe_open
+    except Exception as exc:
+        say("IMPORT ERROR", f"{type(exc).__name__}: {exc}")
+        return 2
+
+    print("Wan22_Talker runtime compatibility test")
+    try:
+        reader = gguf.GGUFReader(str(args.gguf), "r")
+        base = {}
+        qtypes = Counter()
+        block_ids = set()
+
+        for tensor in reader.tensors:
+            # GGUF stores dimensions in the reverse order from torch Linear weights.
+            torch_shape = tuple(int(v) for v in reversed(tensor.shape))
+            base[tensor.name] = (torch_shape, tensor)
+            qtypes[getattr(tensor.tensor_type, "name", str(tensor.tensor_type))] += 1
+            if tensor.name.startswith("blocks."):
+                try:
+                    block_ids.add(int(tensor.name.split(".", 2)[1]))
+                except (ValueError, IndexError):
+                    pass
+
+        say("Base tensors", len(base))
+        say("Transformer blocks", f"{len(block_ids)} ({min(block_ids)}-{max(block_ids)})" if block_ids else "not found")
+        say("GGUF quant types", ", ".join(f"{k}:{v}" for k, v in qtypes.most_common()))
+
+        target = base.get(args.tensor)
+        if target is None:
+            say("Dequant test", f"NOT FOUND: {args.tensor}")
+            return 1
+
+        shape, tensor = target
+        say("Test tensor", args.tensor)
+        say("Torch weight shape", shape)
+        say("Stored quant type", getattr(tensor.tensor_type, "name", str(tensor.tensor_type)))
+
+        # Dequantize only one matrix on CPU; do not load model weights into CUDA.
+        raw = gguf.quants.dequantize(tensor.data, tensor.tensor_type)
+        import numpy as np
+        decoded = np.asarray(raw).reshape(shape)
+        if decoded.size != tensor.n_elements or not np.isfinite(decoded).all():
+            say("Dequant test", "FAILED: invalid size or non-finite values")
+            return 1
+        say("Dequant test", f"PASS | {decoded.nbytes / 2**20:.1f} MiB float32 | finite")
+        say("Value range", f"{float(decoded.min()):.4f} .. {float(decoded.max()):.4f}")
+        del decoded, raw
+
+        matched = 0
+        mismatched = []
+        missing_base = 0
+        with safe_open(str(args.lora), framework="np") as handle:
+            keys = set(handle.keys())
+            down_keys = [k for k in keys if k.endswith(".lora_down.weight")]
+            for down_key in down_keys:
+                stem = down_key[:-len(".lora_down.weight")]
+                up_key = stem + ".lora_up.weight"
+                base_key = stem + ".weight"
+                if up_key not in keys:
+                    mismatched.append((stem, "missing LoRA up"))
+                    continue
+                if base_key not in base:
+                    missing_base += 1
+                    continue
+
+                down_shape = tuple(handle.get_slice(down_key).get_shape())
+                up_shape = tuple(handle.get_slice(up_key).get_shape())
+                base_shape = base[base_key][0]
+                if (len(base_shape) != 2 or len(down_shape) != 2 or len(up_shape) != 2
+                        or down_shape[1] != base_shape[1]
+                        or up_shape[0] != base_shape[0]
+                        or down_shape[0] != up_shape[1]):
+                    mismatched.append((stem, f"base={base_shape}, down={down_shape}, up={up_shape}"))
+                else:
+                    matched += 1
+
+        say("LoRA down/up pairs", len(down_keys))
+        say("Shape-compatible pairs", matched)
+        say("Missing base targets", missing_base)
+        say("Shape mismatches", len(mismatched))
+        for stem, reason in mismatched[:3]:
+            print(f"  {stem}: {reason}")
+
+        if matched == len(down_keys) and not mismatched and not missing_base:
+            say("OVERALL", "PASS - quant dequantization and all LoRA pairs match")
+            return 0
+        say("OVERALL", "PARTIAL - inspect LoRA target mapping before inference")
+        return 1
+
+    except Exception as exc:
+        say("TEST ERROR", f"{type(exc).__name__}: {exc}")
+        return 1
+    finally:
+        try:
+            del reader
+        except UnboundLocalError:
+            pass
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
