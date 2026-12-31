@@ -93,7 +93,7 @@ def inspect_gguf(path: Path, label: str):
         line("Tensor count", len(tensors))
         line("Metadata fields", len(reader.fields))
         if getattr(inspect_gguf, "show_model_tensors", False):
-            model_tensors = [t for t in tensors if not re.match(r"^blocks\\.\\d+\\.", str(t.name))]
+            model_tensors = [t for t in tensors if not re.match(r"^blocks\.\d+\.", str(t.name))]
             print("Non-block model tensors:")
             for tensor in model_tensors:
                 shape = tuple(int(x) for x in reversed(tensor.shape))
