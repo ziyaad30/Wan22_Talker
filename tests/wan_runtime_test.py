@@ -163,14 +163,48 @@ def main() -> int:
             for key, shape in extra_samples:
                 print(f"  extra {key} | shape={shape}")
 
+        # Check auxiliary direct weight and bias deltas against the actual GGUF.
+        aux_matched = 0
+        aux_missing = []
+        aux_mismatched = []
+        with safe_open(str(args.lora), framework="np") as handle:
+            for key in handle.keys():
+                if key.endswith(".diff"):
+                    suffix, target_suffix = ".diff", ".weight"
+                elif key.endswith(".diff_b"):
+                    suffix, target_suffix = ".diff_b", ".bias"
+                else:
+                    continue
+                module = key[:-len(suffix)]
+                if module.startswith("diffusion_model."):
+                    module = module[len("diffusion_model."):]
+                target_key = module + target_suffix
+                if target_key not in base:
+                    aux_missing.append((key, target_key))
+                    continue
+                delta_shape = tuple(handle.get_slice(key).get_shape())
+                target_shape = base[target_key][0]
+                if delta_shape != target_shape:
+                    aux_mismatched.append((key, delta_shape, target_shape))
+                else:
+                    aux_matched += 1
+        say("Auxiliary deltas", aux_matched)
+        say("Auxiliary missing", len(aux_missing))
+        say("Auxiliary shape errors", len(aux_mismatched))
+        for key, target in aux_missing[:3]:
+            print(f"  missing {key} -> {target}")
+        for key, delta_shape, target_shape in aux_mismatched[:3]:
+            print(f"  mismatch {key}: delta={delta_shape}, base={target_shape}")
+
         say("Prefix mapping", "diffusion_model. -> (none)")
         say("Missing base targets", missing_base)
         say("Shape mismatches", len(mismatched))
         for stem, reason in mismatched[:3]:
             print(f"  {stem}: {reason}")
 
-        if matched == len(down_keys) and not mismatched and not missing_base and (args.cpu_only or cuda_test_passed):
-            say("OVERALL", "PASS - dequantization, LoRA mapping, and requested staging checks passed")
+        if (matched == len(down_keys) and not mismatched and not missing_base
+                and not aux_missing and not aux_mismatched and (args.cpu_only or cuda_test_passed)):
+            say("OVERALL", "PASS - dequantization, all LoRA deltas, and requested staging checks passed")
             return 0
         say("OVERALL", "PARTIAL - inspect LoRA target mapping before inference")
         return 1
