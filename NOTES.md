@@ -304,3 +304,17 @@ The reusable `tests/wan_runtime_test.py` now also estimates the largest transfor
 - The text-to-video path remains available through `denoise_text_to_video()`; both paths use one conditional streamed forward per step and the existing 3–8 step schedules.
 - Extended the existing `--pipeline-unit` test to verify both T2V and I2V behavior, first-frame preservation, per-token timestep layout, and 3/8-step T2V coverage.
 - Next local validation: `python tests\\wan_runtime_test.py --pipeline-unit`. Then proceed to the actual T2V generation entry point and end-to-end MP4 validation.
+
+
+## Standalone generation entry point
+
+- Added `generate.py`, a no-ComfyUI command-line entry point for both T2V and I2V.
+- It reuses the verified low-level UMT5 encoder, LightTAE encoder/decoder, streamed GGUF + FastWan loader, and 3–8 step sampler.
+- Stage order follows the low-VRAM lifecycle: text encode and release; optional image encode and release; streamed denoising; decoder load only after the denoiser is released; video-only MP4 mux through FFmpeg.
+- Defaults are deliberately small for the first GTX 1650 end-to-end run: 256×256, 17 frames, 16 fps, 3 steps. Width and height must be multiples of 32 because the 16× VAE latent grid is patchified in 2×2 spatial patches.
+- T2V example:
+  `python generate.py --prompt "A person walking through a quiet street, cinematic natural movement." --output outputs/t2v.mp4`
+- I2V example:
+  `python generate.py --prompt "The person slowly turns toward the camera and smiles." --image "C:\\path\\to\\source.jpg" --output outputs/i2v.mp4`
+- The CLI exposes model paths, dimensions, frame count, FPS, seed, LoRA strength, FFmpeg path, and 3–8 sampler steps. It writes video only (no audio).
+- Next: run `python generate.py --help`, then a small T2V generation and an I2V generation locally. These are the first end-to-end model runs; unit-test success does not establish that MP4 generation has succeeded.
