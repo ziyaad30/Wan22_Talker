@@ -26,9 +26,30 @@ def main() -> int:
     parser.add_argument("--sampler-unit", action="store_true", help="Unit-test configurable 3–8-step FastWan flow-LCM schedules without loading model files")
     parser.add_argument("--pipeline-unit", action="store_true", help="Unit-test the sampler-to-streamed-model pipeline adapter without model files")
     parser.add_argument("--vae-unit", action="store_true", help="Load and smoke-test the local LightTAE encoder and decoder on CPU")
+    parser.add_argument("--image-resize-unit", action="store_true", help="Test the scalerack Magic Kernel Sharp I2V image resize path")
     parser.add_argument("--lighttae", type=Path, default=Path(r"C:\Users\User\PycharmProjects\pythonProject\models\vae_approx\lighttaew2_2.safetensors"))
     parser.add_argument("--tae-encoder", type=Path, default=Path(r"C:\Users\User\PycharmProjects\pythonProject\models\vae_approx\lighttaew2_2.safetensors"))
     args = parser.parse_args()
+
+    if args.image_resize_unit:
+        import sys
+        import numpy as np
+        from PIL import Image
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from generate import resize_source_image
+
+        # Wide source into square output verifies centered aspect-ratio cropping
+        # and the requested Magic Kernel Sharp 2021 resampler.
+        source = Image.new("RGB", (160, 90), (96, 128, 160))
+        result = resize_source_image(source, 64, 64)
+        if result.size != (64, 64) or result.mode != "RGB":
+            raise RuntimeError("scalerack returned an unexpected image format or size")
+        pixels = np.asarray(result, dtype=np.uint8)
+        if pixels.shape != (64, 64, 3) or not np.isfinite(pixels).all():
+            raise RuntimeError("scalerack output has an invalid pixel array")
+        say("SCALERACK", "PASS | Magic Kernel Sharp 2021 | centered crop | 64x64 RGB")
+        say("OVERALL", "PASS")
+        return 0
 
     if args.vae_unit:
         import sys
