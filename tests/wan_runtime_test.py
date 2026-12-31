@@ -148,6 +148,21 @@ def main() -> int:
 
         say("LoRA down/up pairs", len(down_keys))
         say("Shape-compatible pairs", matched)
+        # Inventory auxiliary FastWan delta formats before implementing them.
+        with safe_open(str(args.lora), framework="np") as handle:
+            all_keys = list(handle.keys())
+            extra_counts = Counter()
+            extra_samples = []
+            for key in all_keys:
+                suffix = next((item for item in (".lora_down.weight", ".lora_up.weight", ".diff_b", ".diff")
+                               if key.endswith(item)), "other")
+                extra_counts[suffix] += 1
+                if suffix in (".diff", ".diff_b") and len(extra_samples) < 10:
+                    extra_samples.append((key, tuple(handle.get_slice(key).get_shape())))
+            say("LoRA tensor formats", ", ".join(f"{k}:{v}" for k, v in extra_counts.most_common()))
+            for key, shape in extra_samples:
+                print(f"  extra {key} | shape={shape}")
+
         say("Prefix mapping", "diffusion_model. -> (none)")
         say("Missing base targets", missing_base)
         say("Shape mismatches", len(mismatched))
