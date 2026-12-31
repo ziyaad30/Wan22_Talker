@@ -3,6 +3,8 @@ from __future__ import annotations
 import ctypes
 import gc
 import os
+import sys
+import time
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
@@ -19,6 +21,37 @@ DEFAULT_GGUF = Path(
 DEFAULT_LORA = Path(
     r"C:\Users\User\PycharmProjects\pythonProject\models\loras\Wan2_2_5B_FastWanFullAttn_lora_rank_128_bf16.safetensors"
 )
+
+
+
+
+class ConsoleProgress:
+    """Compact terminal progress with elapsed time, rate, and ETA."""
+
+    def __init__(self, total: int, label: str, width: int = 24) -> None:
+        self.total = max(1, int(total))
+        self.label = label
+        self.width = width
+        self.started = time.perf_counter()
+        self.last_line = 0
+
+    def update(self, current: int, detail: str = "") -> None:
+        current = min(max(int(current), 0), self.total)
+        elapsed = time.perf_counter() - self.started
+        rate = current / elapsed if elapsed > 0 and current else 0.0
+        remaining = (self.total - current) / rate if rate > 0 else 0.0
+        filled = int(self.width * current / self.total)
+        bar = "#" * filled + "-" * (self.width - filled)
+        line = (
+            f"{self.label} [{bar}] {current}/{self.total} "
+            f"| {elapsed:,.1f}s elapsed | ETA {remaining:,.1f}s"
+        )
+        if detail:
+            line += f" | {detail}"
+        print("\\r" + line, end="", flush=True)
+        self.last_line = len(line)
+        if current >= self.total:
+            print(flush=True)
 
 
 class WanGGUFBlockStore:
@@ -186,8 +219,13 @@ class WanGGUFBlockStore:
         target_device = torch.device(device)
         staged: dict[str, torch.Tensor] = {}
 
+        tensor_names = self.block_names[block_index]
+        progress = ConsoleProgress(
+            len(tensor_names),
+            f"Stage block {block_index + 1:02d}/{len(self.block_ids):02d}",
+        )
         try:
-            for name in self.block_names[block_index]:
+            for tensor_index, name in enumerate(tensor_names, start=1):
                 tensor = self.tensors[name]
                 decoded = self._decode_gguf_tensor(tensor)
                 # Transfer one tensor at a time; the CPU float32 temporary is
@@ -203,6 +241,7 @@ class WanGGUFBlockStore:
                     self._apply_bias_adapter(name, value, target_device)
 
                 staged[name] = value
+                progress.update(tensor_index, detail=f"{len(staged)} tensors staged")
 
             return staged
         except Exception:
