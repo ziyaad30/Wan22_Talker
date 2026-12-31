@@ -340,16 +340,6 @@ class Wan22TAEEncoder(nn.Module):
         if not encoder_state:
             raise RuntimeError("No encoder.* tensors found in the LightTAE .pth checkpoint")
         self.encoder.load_state_dict(encoder_state, strict=True)
-        self.register_buffer(
-            "latent_mean",
-            torch.tensor(WAN22_MEAN, dtype=torch.float32).view(1, 1, 48, 1, 1),
-            persistent=False,
-        )
-        self.register_buffer(
-            "latent_std",
-            torch.tensor(WAN22_STD, dtype=torch.float32).view(1, 1, 48, 1, 1),
-            persistent=False,
-        )
         self.to(device=device, dtype=dtype)
         self.eval().requires_grad_(False)
 
@@ -364,7 +354,8 @@ class Wan22TAEEncoder(nn.Module):
         if image.min().item() < 0.0 or image.max().item() > 1.0:
             raise ValueError("TAE encoder input must be RGB in [0,1]")
 
-        x = image.to(device=self.latent_mean.device, dtype=self.dtype)
+        encoder_device = next(self.encoder.parameters()).device
+        x = image.to(device=encoder_device, dtype=self.dtype)
         x = x[:, None].expand(-1, 4, -1, -1, -1).contiguous()
         batch, frames, channels, h, w = x.shape
         x = F.pixel_unshuffle(
@@ -373,7 +364,7 @@ class Wan22TAEEncoder(nn.Module):
         raw = _apply_encoder(self.encoder, x)
         if raw.shape[1] != 1 or raw.shape[2] != 48:
             raise RuntimeError(f"Unexpected TAE image latent shape: {tuple(raw.shape)}")
-        mean = self.latent_mean.to(device=raw.device, dtype=raw.dtype)
-        std = self.latent_std.to(device=raw.device, dtype=raw.dtype)
-        normalized = (raw - mean) / std
-        return normalized.transpose(1, 2).contiguous()
+        # LightX2V's Wan2_2_VAE_tiny.encode_video returns TAEHV's
+        # encoder output directly. Do not apply Wan VAE mean/std here;
+        # those statistics are used only to denormalize inputs to decode().
+        return raw.transpose(1, 2).contiguous()
