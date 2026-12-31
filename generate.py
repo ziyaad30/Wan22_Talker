@@ -248,7 +248,7 @@ def main() -> int:
     with WanGGUFBlockStore(
         args.gguf, args.lora, lora_strength=args.lora_strength
     ) as store:
-        model_weights = store.load_model_tensors(device=device, dtype=torch.float16)
+        model_weights = store.load_model_tensors(device=device, dtype=torch.float16, progress=False)
         model_io = WanModelIO(model_weights)
         text_cuda = text_embeddings.to(device=device, dtype=torch.float32)
         if image_latent is not None:
