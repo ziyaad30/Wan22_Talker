@@ -99,11 +99,23 @@ def _apply_decoder(model: nn.Sequential, x: torch.Tensor) -> torch.Tensor:
             memory[index] = tensor
             queue.insert(0, WorkItem(result, index + 1))
         elif isinstance(block, _TGrow):
+            # LightX2V TAEHV expands channels into the temporal axis by
+            # reshaping [batch * stride, channels, H, W] to
+            # [batch, stride * channels, H, W], then splitting channels.
+            # Do not reshape to [batch, stride, channels, H, W]: the
+            # TGrow output's first dimension already contains the stride.
             grown = block(tensor)
-            successors = grown.reshape(
-                batch, block.stride, block.channels, height, width
+            grown_batch, grown_channels, grown_height, grown_width = grown.shape
+            if grown_batch != batch * block.stride:
+                raise RuntimeError(
+                    f"LightTAE TGrow batch mismatch: got {grown_batch}, "
+                    f"expected {batch * block.stride}"
+                )
+            expanded = grown.reshape(
+                batch, block.stride * grown_channels, grown_height, grown_width
             )
-            for successor in reversed(successors.unbind(dim=1)):
+            successors = expanded.chunk(block.stride, dim=1)
+            for successor in reversed(successors):
                 queue.insert(0, WorkItem(successor, index + 1))
         else:
             queue.insert(0, WorkItem(block(tensor), index + 1))
