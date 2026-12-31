@@ -209,6 +209,8 @@ def main() -> int:
             if not torch.cuda.is_available():
                 say("BLOCK STAGING", "FAILED - CUDA is unavailable")
                 return 1
+            import sys
+            sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
             from wan_weights import WanGGUFBlockStore
             free_before, _ = torch.cuda.mem_get_info()
             with WanGGUFBlockStore(args.gguf, args.lora, lora_strength=1.0) as store:
