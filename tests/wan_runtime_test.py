@@ -19,6 +19,7 @@ def main() -> int:
     parser.add_argument("--tensor", default="blocks.0.cross_attn.k.weight")
     parser.add_argument("--cpu-only", action="store_true", help="Skip the CUDA staging/LoRA smoke test")
     parser.add_argument("--stage-block", type=int, default=None, help="Load one complete GGUF transformer block and apply all matching FastWan deltas")
+    parser.add_argument("--forward-block", type=int, default=None, help="Run one real staged Wan transformer block with synthetic inputs")
     args = parser.parse_args()
 
     if not args.gguf.is_file() or not args.lora.is_file():
@@ -202,6 +203,51 @@ def main() -> int:
         say("Shape mismatches", len(mismatched))
         for stem, reason in mismatched[:3]:
             print(f"  {stem}: {reason}")
+
+        if args.forward_block is not None:
+            import torch
+            import gc
+            import sys
+            sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+            from wan_weights import WanGGUFBlockStore
+            from wan_block import WanTransformerBlock, make_wan_freqs
+
+            if not torch.cuda.is_available():
+                raise RuntimeError("CUDA is required for --forward-block")
+            block_index = args.forward_block
+            device = torch.device("cuda")
+            with WanGGUFBlockStore(args.gguf, args.lora, lora_strength=1.0) as store:
+                staged = store.load_block(block_index, device=device, dtype=torch.float16)
+                runner = WanTransformerBlock(block_index, staged)
+
+                # Small token grid, but the real 3072-wide block and all projections.
+                batch, seq_len, context_len = 1, 8, 12
+                x = torch.randn(batch, seq_len, 3072, device=device, dtype=torch.float16)
+                modulation = torch.randn(batch, seq_len, 6, 3072, device=device, dtype=torch.float32)
+                context = torch.randn(batch, context_len, 3072, device=device, dtype=torch.float16)
+                seq_lens = torch.tensor([seq_len], device=device, dtype=torch.long)
+                context_lens = torch.tensor([context_len], device=device, dtype=torch.long)
+                grid_sizes = torch.tensor([[2, 2, 2]], device=device, dtype=torch.long)
+                freqs = make_wan_freqs(1024).to(device)
+
+                with torch.inference_mode():
+                    output = runner.forward(
+                        x, modulation, seq_lens, grid_sizes, freqs, context, context_lens
+                    )
+                    torch.cuda.synchronize()
+
+                if output.shape != x.shape:
+                    raise RuntimeError(f"Unexpected block output shape: {tuple(output.shape)}")
+                if not torch.isfinite(output).all().item():
+                    raise RuntimeError("Block forward produced non-finite values")
+
+                say("BLOCK FORWARD", f"PASS | block {block_index} | output={tuple(output.shape)}")
+                say("Forward output", f"{output.dtype} | finite")
+                del output, x, modulation, context, seq_lens, context_lens, grid_sizes, freqs, runner
+                staged.clear()
+                del staged
+                torch.cuda.synchronize()
+                gc.collect()
 
         if args.stage_block is not None:
             import gc
