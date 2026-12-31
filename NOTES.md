@@ -200,3 +200,12 @@ This policy is mandatory for the standalone low-VRAM execution path, including t
 ## Working principle
 
 Do not guess compatibility from model names or marketing descriptions. Inspect source code and tensor layouts, make the smallest testable change, and preserve the working baseline. If a combination is incompatible, identify the exact incompatibility and the least disruptive alternative before changing the user's setup.
+
+
+## Initial reusable tests added
+
+- Added `tests/wan_probe.py` as the single first-stage asset/runtime probe.
+- It checks the Python/CUDA environment and local asset paths, then reads GGUF metadata/tensor indexes and Safetensors key/shape metadata without loading model weights into CUDA.
+- Run from the repository root with: `python tests\\wan_probe.py`.
+- This is intentionally one reusable diagnostic script, not a collection of one-off tests.
+- The next script will be an actual runtime/load test, written only after the probe output establishes the installed GGUF reader/runtime APIs and the real tensor layouts.
