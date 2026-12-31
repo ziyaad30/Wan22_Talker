@@ -58,20 +58,10 @@ def resolve_seed(seed: int) -> int:
     return random.randint(0, 2**32 - 1) if seed == -1 else seed
 
 
-def choose_output_path(output: Path) -> Path:
-    """Avoid overwriting an existing MP4, which may still be open in a player."""
-    if not output.exists():
-        return output
-
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-    candidate = output.with_name(f"{output.stem}_{timestamp}{output.suffix}")
-    counter = 1
-    while candidate.exists():
-        candidate = output.with_name(
-            f"{output.stem}_{timestamp}_{counter}{output.suffix}"
-        )
-        counter += 1
-    return candidate
+def make_output_path(output: Path) -> Path:
+    """Always save as video_<Unix timestamp in milliseconds>.mp4."""
+    timestamp = time.time_ns() // 1_000_000
+    return output.parent / f"video_{timestamp}.mp4"
 
 
 def release_cuda_stage() -> None:
@@ -288,7 +278,7 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     args = parse_args()
     args.seed = resolve_seed(args.seed)
-    args.output = choose_output_path(args.output)
+    args.output = make_output_path(args.output)
     device = torch.device("cuda")
     latent_height, latent_width = args.height // 16, args.width // 16
     latent_frames = (args.frames - 1 + 3) // 4 + 1
