@@ -92,8 +92,10 @@ def main() -> int:
             device = torch.device("cpu")
             def __init__(self):
                 self.calls = []
-            def forward_streamed(self, latent, context, timestep, block_store):
+                self.trim_intervals = []
+            def forward_streamed(self, latent, context, timestep, block_store, trim_interval=7):
                 self.calls.append(float(timestep.reshape(-1)[0].item()))
+                self.trim_intervals.append(trim_interval)
                 return [torch.zeros_like(latent[0])], "unit-test trim summary"
 
         noise = torch.randn(1, 48, 1, 2, 2, generator=torch.Generator().manual_seed(7))
@@ -103,7 +105,7 @@ def main() -> int:
             result, info = denoise_text_to_video(
                 noise, context, fake_model, object(),
                 sigmas=fastwan_sigmas_for_steps(steps),
-                seed=99, progress=False,
+                seed=99, progress=False, trim_interval=4,
             )
             if result.shape != noise.shape or not torch.isfinite(result).all():
                 raise RuntimeError(f"{steps}-step pipeline returned invalid latent output")
@@ -113,14 +115,16 @@ def main() -> int:
                 )
             if len(info["block_boundary_summaries"]) != steps:
                 raise RuntimeError("Missing per-evaluation block boundary summaries")
+            if fake_model.trim_intervals != [4] * steps:
+                raise RuntimeError("Custom block trim interval was not forwarded")
         # Image-to-video: first latent frame stays fixed, and its spatial
         # patch tokens receive timestep zero while later frames receive sigma.
         fake_model = FakeModelIO()
         fake_model.timesteps = []
         original_forward = fake_model.forward_streamed
-        def capture_forward(latent, context, timestep, block_store):
+        def capture_forward(latent, context, timestep, block_store, trim_interval=7):
             fake_model.timesteps.append(timestep.detach().clone())
-            return original_forward(latent, context, timestep, block_store)
+            return original_forward(latent, context, timestep, block_store, trim_interval)
         fake_model.forward_streamed = capture_forward
         i2v_noise = torch.randn(
             1, 48, 2, 2, 2, generator=torch.Generator().manual_seed(19)
