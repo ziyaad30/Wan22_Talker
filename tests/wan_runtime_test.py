@@ -63,7 +63,7 @@ def main() -> int:
             expected = expected * (1.0 - sigma_next) + expected_noise * sigma_next
         if calls != [1000.0, 757.0, 522.0]:
             raise RuntimeError(f"Expected exactly three single-pass calls, got {calls}")
-        if not torch.allclose(result, torch.full_like(sample, expected), atol=1e-6):
+        if not torch.allclose(result, expected, atol=1e-6):
             raise RuntimeError("Three-step flow-LCM trajectory is incorrect")
         say("FASTWAN SAMPLER", "PASS | 3 steps | CFG-free single pass | flow-LCM")
         say("Sigma schedule", schedule)
