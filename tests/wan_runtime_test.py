@@ -23,7 +23,7 @@ def main() -> int:
     parser.add_argument("--forward-all", action="store_true", help="Run all transformer blocks sequentially and verify 7-block/final host working-set trims")
     parser.add_argument("--model-io", action="store_true", help="Test Wan patch/text/time embeddings, output head, and unpatchify")
     parser.add_argument("--forward-model", action="store_true", help="Run model I/O plus all 30 streamed transformer blocks and output head")
-    parser.add_argument("--sampler-unit", action="store_true", help="Unit-test the three-step FastWan flow-LCM schedule without loading model files")
+    parser.add_argument("--sampler-unit", action="store_true", help="Unit-test configurable 3–8-step FastWan flow-LCM schedules without loading model files")
     args = parser.parse_args()
 
     if args.sampler_unit:
