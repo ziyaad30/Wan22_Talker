@@ -92,6 +92,13 @@ def inspect_gguf(path: Path, label: str):
         tensors = reader.tensors
         line("Tensor count", len(tensors))
         line("Metadata fields", len(reader.fields))
+        if getattr(inspect_gguf, "show_model_tensors", False):
+            model_tensors = [t for t in tensors if not re.match(r"^blocks\\.\\d+\\.", str(t.name))]
+            print("Non-block model tensors:")
+            for tensor in model_tensors:
+                shape = tuple(int(x) for x in reversed(tensor.shape))
+                tensor_type = getattr(tensor.tensor_type, "name", str(tensor.tensor_type))
+                print(f"  {tensor.name} | torch_shape={shape} | {tensor_type}")
 
         for key in sorted(reader.fields):
             if key.startswith(("general.", "wan.", "clip.", "t5.")):
@@ -185,6 +192,7 @@ def main():
     parser.add_argument("--vae", type=Path, default=DEFAULTS["vae"])
     parser.add_argument("--text", type=Path, default=DEFAULTS["text"])
     parser.add_argument("--sample-limit", type=int, default=6)
+    parser.add_argument("--model-tensors", action="store_true", help="List all non-transformer GGUF tensors and their shapes/types")
     args = parser.parse_args()
 
     print("Wan22_Talker reusable asset probe")
@@ -196,6 +204,7 @@ def main():
     file_status("Approx VAE", args.vae)
     file_status("UMT5 GGUF", args.text)
 
+    inspect_gguf.show_model_tensors = args.model_tensors
     inspect_gguf(args.gguf, "WAN2.2 GGUF")
     inspect_safetensors(args.lora, "FASTWAN LORA", args.sample_limit)
     inspect_safetensors(args.vae, "LIGHT TAE VAE", args.sample_limit)
