@@ -205,6 +205,7 @@ class WanGGUFBlockStore:
         self,
         device: str | torch.device = "cuda",
         dtype: torch.dtype = torch.float16,
+        progress: bool = True,
     ) -> dict[str, torch.Tensor]:
         """Stage only the small non-transformer Wan model tensors."""
         target_device = torch.device(device)
@@ -213,7 +214,7 @@ class WanGGUFBlockStore:
             if not name.startswith("blocks.")
         ]
         staged: dict[str, torch.Tensor] = {}
-        progress = ConsoleProgress(len(names), "Stage model I/O")
+        bar = ConsoleProgress(len(names), "Stage model I/O") if progress else None
         try:
             for index, name in enumerate(names, start=1):
                 decoded = self._decode_gguf_tensor(self.tensors[name])
@@ -222,7 +223,8 @@ class WanGGUFBlockStore:
                 )
                 del decoded
                 staged[name] = value
-                progress.update(index, detail=f"{len(staged)} tensors staged")
+                if bar is not None:
+                    bar.update(index, detail=f"{len(staged)} tensors staged")
             return staged
         except Exception:
             staged.clear()
@@ -235,6 +237,7 @@ class WanGGUFBlockStore:
         block_index: int,
         device: str | torch.device = "cuda",
         dtype: torch.dtype = torch.float16,
+        progress: bool = True,
     ) -> dict[str, torch.Tensor]:
         """
         Dequantize and stage one transformer block only.
@@ -251,9 +254,12 @@ class WanGGUFBlockStore:
         staged: dict[str, torch.Tensor] = {}
 
         tensor_names = self.block_names[block_index]
-        progress = ConsoleProgress(
-            len(tensor_names),
-            f"Stage block {block_index + 1:02d}/{len(self.block_ids):02d}",
+        bar = (
+            ConsoleProgress(
+                len(tensor_names),
+                f"Stage block {block_index + 1:02d}/{len(self.block_ids):02d}",
+            )
+            if progress else None
         )
         try:
             for tensor_index, name in enumerate(tensor_names, start=1):
@@ -272,7 +278,8 @@ class WanGGUFBlockStore:
                     self._apply_bias_adapter(name, value, target_device)
 
                 staged[name] = value
-                progress.update(tensor_index, detail=f"{len(staged)} tensors staged")
+                if bar is not None:
+                    bar.update(tensor_index, detail=f"{len(staged)} tensors staged")
 
             return staged
         except Exception:
