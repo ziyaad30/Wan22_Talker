@@ -85,7 +85,7 @@ def main() -> int:
         import sys
         import torch
         sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-        from wan_pipeline import denoise_text_to_video
+        from wan_pipeline import denoise_image_to_video, denoise_text_to_video
         from wan_sampler import fastwan_sigmas_for_steps
 
         class FakeModelIO:
@@ -113,7 +113,42 @@ def main() -> int:
                 )
             if len(info["block_boundary_summaries"]) != steps:
                 raise RuntimeError("Missing per-evaluation block boundary summaries")
-        say("WAN PIPELINE ADAPTER", "PASS | streamed model adapter | 3 and 8 steps")
+        # Image-to-video: first latent frame stays fixed, and its spatial
+        # patch tokens receive timestep zero while later frames receive sigma.
+        fake_model = FakeModelIO()
+        fake_model.timesteps = []
+        original_forward = fake_model.forward_streamed
+        def capture_forward(latent, context, timestep, block_store):
+            fake_model.timesteps.append(timestep.detach().clone())
+            return original_forward(latent, context, timestep, block_store)
+        fake_model.forward_streamed = capture_forward
+        i2v_noise = torch.randn(
+            1, 48, 2, 2, 2, generator=torch.Generator().manual_seed(19)
+        )
+        source_latent = torch.full((1, 48, 1, 2, 2), 0.375)
+        i2v_result, i2v_info = denoise_image_to_video(
+            i2v_noise, source_latent, context, fake_model, object(),
+            sigmas=fastwan_sigmas_for_steps(3), seed=123, progress=False,
+        )
+        if not torch.equal(i2v_result[:, :, :1], source_latent):
+            raise RuntimeError("I2V sampler did not preserve the first latent frame")
+        if len(fake_model.timesteps) != 3 or any(
+            tuple(value.shape) != (1, 2) or value[0, 0].item() != 0.0
+            for value in fake_model.timesteps
+        ):
+            raise RuntimeError("I2V token timestep layout is incorrect")
+        expected_later = [value * 1000.0 for value in fastwan_sigmas_for_steps(3)[:-1]]
+        if any(
+            abs(float(value[0, 1].item()) - expected) > 1e-4
+            for value, expected in zip(fake_model.timesteps, expected_later)
+        ):
+            raise RuntimeError("I2V non-image tokens did not receive the current sigma")
+        if not i2v_info["image_conditioned"]:
+            raise RuntimeError("I2V pipeline did not report image conditioning")
+
+        say("WAN PIPELINE ADAPTER", "PASS | T2V and I2V | 3 and 8 steps")
+        say("I2V first frame", "fixed across every sampler update")
+        say("I2V timesteps", "first-frame tokens=0 | remaining tokens=sigma*1000")
         say("CFG-free calls", "one streamed forward per sampling step")
         say("OVERALL", "PASS")
         return 0
