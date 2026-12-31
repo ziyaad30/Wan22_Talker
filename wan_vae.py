@@ -293,7 +293,7 @@ def _apply_encoder(model: nn.Sequential, x: torch.Tensor) -> torch.Tensor:
 
 class Wan22TAEEncoder(nn.Module):
     """
-    Standalone encoder from the full lighttaew2_2.pth TAE checkpoint.
+    Standalone encoder loaded from the user-confirmed LightTAE safetensors asset.
 
     Input images are RGB in [0,1]. The encoder repeats the image to four
     temporal slots, matching Wan's 4x temporal compression, then returns
@@ -302,7 +302,7 @@ class Wan22TAEEncoder(nn.Module):
 
     def __init__(
         self,
-        checkpoint: str | Path = r"C:\Users\User\PycharmProjects\pythonProject\models\vae\lighttaew2_2.pth",
+        checkpoint: str | Path = DEFAULT_LIGHTTAE,
         device: str | torch.device = "cuda",
         dtype: torch.dtype = torch.float16,
     ):
@@ -312,7 +312,7 @@ class Wan22TAEEncoder(nn.Module):
         checkpoint = Path(checkpoint)
         if not checkpoint.is_file():
             raise FileNotFoundError(checkpoint)
-        state = torch.load(checkpoint, map_location="cpu", weights_only=True)
+        state = load_file(str(checkpoint), device="cpu")
         encoder_state = {
             key.removeprefix("encoder."): value
             for key, value in state.items()
