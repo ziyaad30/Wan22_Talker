@@ -7,6 +7,36 @@ import torch
 
 
 FASTWAN_SIGMAS = (1.0, 0.757, 0.522, 0.0)
+MIN_FASTWAN_STEPS = 3
+MAX_FASTWAN_STEPS = 8
+
+
+def fastwan_sigmas_for_steps(steps: int) -> tuple[float, ...]:
+    """Build a monotonic 3–8 step schedule around the proven 3-step anchors.
+
+    The 3-step preset is unchanged. Additional steps subdivide the intervals
+    between its anchor sigmas; they do not change the first/last sigma.
+    """
+    count = int(steps)
+    if count != steps or not MIN_FASTWAN_STEPS <= count <= MAX_FASTWAN_STEPS:
+        raise ValueError(
+            f"FastWan supports {MIN_FASTWAN_STEPS} to {MAX_FASTWAN_STEPS} steps"
+        )
+    if count == MIN_FASTWAN_STEPS:
+        return FASTWAN_SIGMAS
+
+    anchors = FASTWAN_SIGMAS
+    segments = len(anchors) - 1
+    values = []
+    for index in range(count + 1):
+        position = index * segments / count
+        segment = min(int(position), segments - 1)
+        fraction = position - segment
+        value = anchors[segment] + (anchors[segment + 1] - anchors[segment]) * fraction
+        values.append(float(value))
+    values[0] = anchors[0]
+    values[-1] = anchors[-1]
+    return validate_sigmas(values)
 
 
 def validate_sigmas(sigmas: Sequence[float]) -> tuple[float, ...]:
@@ -49,7 +79,7 @@ def sample_fastwan_flow_lcm(
     progress: bool = True,
 ) -> torch.Tensor:
     """
-    Three-step FastWan flow-LCM sampler.
+    Configurable FastWan flow-LCM sampler (3–8 steps).
 
     predict_flow receives (latent, timestep) where timestep is sigma * 1000,
     and must return the Wan model's flow prediction. It is called exactly once
