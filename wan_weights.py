@@ -25,6 +25,18 @@ DEFAULT_LORA = Path(
 
 
 
+def format_duration(seconds: float) -> str:
+    """Format a duration compactly as seconds, minutes, or hours."""
+    total = max(0, int(round(seconds)))
+    hours, remainder = divmod(total, 3600)
+    minutes, secs = divmod(remainder, 60)
+    if hours:
+        return f"{hours}h {minutes:02d}m {secs:02d}s"
+    if minutes:
+        return f"{minutes}m {secs:02d}s"
+    return f"{secs}s"
+
+
 class ConsoleProgress:
     """Compact terminal progress with elapsed time, rate, and ETA."""
 
@@ -46,7 +58,7 @@ class ConsoleProgress:
         bar = "#" * filled + "-" * (self.width - filled)
         line = (
             f"{self.label} [{bar}] {current}/{self.total} "
-            f"| {elapsed:,.1f}s elapsed | ETA {remaining:,.1f}s"
+            f"| {elapsed:,.1f}s elapsed | ETA {format_duration(remaining)}"
         )
         if detail:
             line += f" | {detail}"
