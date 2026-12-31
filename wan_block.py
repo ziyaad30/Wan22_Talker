@@ -187,11 +187,12 @@ class WanTransformerBlock:
         p = self.prefix + "self_attn."
         batch, seq, _ = x.shape
 
-        q = _linear(x, w, p + "q").view(batch, seq, HEADS, HEAD_DIM)
-        k = _linear(x, w, p + "k").view(batch, seq, HEADS, HEAD_DIM)
-        v = _linear(x, w, p + "v").view(batch, seq, HEADS, HEAD_DIM)
-        q = _rms_norm(q, w[p + "norm_q.weight"])
-        k = _rms_norm(k, w[p + "norm_k.weight"])
+        q = _rms_norm(_linear(x, w, p + "q"), w[p + "norm_q.weight"])
+        k = _rms_norm(_linear(x, w, p + "k"), w[p + "norm_k.weight"])
+        v = _linear(x, w, p + "v")
+        q = q.view(batch, seq, HEADS, HEAD_DIM)
+        k = k.view(batch, seq, HEADS, HEAD_DIM)
+        v = v.view(batch, seq, HEADS, HEAD_DIM)
         q = rope_apply(q, grid_sizes, freqs).to(v.dtype)
         k = rope_apply(k, grid_sizes, freqs).to(v.dtype)
 
@@ -208,15 +209,12 @@ class WanTransformerBlock:
         p = self.prefix + "cross_attn."
         batch, seq, _ = x.shape
 
-        q = _linear(x, w, p + "q").view(batch, seq, HEADS, HEAD_DIM)
-        k = _linear(context, w, p + "k").view(
-            context.shape[0], context.shape[1], HEADS, HEAD_DIM
-        )
-        v = _linear(context, w, p + "v").view(
-            context.shape[0], context.shape[1], HEADS, HEAD_DIM
-        )
-        q = _rms_norm(q, w[p + "norm_q.weight"])
-        k = _rms_norm(k, w[p + "norm_k.weight"])
+        q = _rms_norm(_linear(x, w, p + "q"), w[p + "norm_q.weight"])
+        k = _rms_norm(_linear(context, w, p + "k"), w[p + "norm_k.weight"])
+        v = _linear(context, w, p + "v")
+        q = q.view(batch, seq, HEADS, HEAD_DIM)
+        k = k.view(context.shape[0], context.shape[1], HEADS, HEAD_DIM)
+        v = v.view(context.shape[0], context.shape[1], HEADS, HEAD_DIM)
 
         attended = _attention(q, k, v, context_lens).flatten(2)
         return _linear(attended, w, p + "o")
