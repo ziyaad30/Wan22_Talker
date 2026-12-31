@@ -20,6 +20,16 @@ The application should run on the user's Windows 11 machine with a GTX 1650 4 GB
 
 Treat this as the user's existing Wan2.2 VAE-approximation asset. Inspect its actual role and expected interface in the old workflow/source before integrating it; do not assume it is interchangeable with the full Wan2.2 VAE checkpoint. Reuse it if it is the correct decoder for the existing workflow.
 
+## Working text encoder — user-provided and verified
+
+The repository contains `text_encoder_test.py`, which already successfully implements the user's UMT5 GGUF text-encoding path using their custom `llama_cpp` low-level API. Reuse this implementation as the starting point; do not replace it with a ComfyUI text-encoder node or an unrelated encoder stack.
+
+Exact local model path (user-confirmed):
+
+`C:\\Users\\User\\PycharmProjects\\pythonProject\\models\\clip\\umt5-xxl-encode-only-Q4_K_M.gguf`
+
+The folder name `clip` is intentional for this machine; do not rename or relocate the file. Update the script's default model path to this exact path (while keeping it configurable). Preserve its current low-level loading, `llama_encode`, per-token embedding extraction, and target-length padding behavior unless testing demonstrates a specific incompatibility with the standalone Wan2.2 pipeline.
+
 ## Immediate priority — make the existing Wan2.2 5B pipeline work standalone
 
 This is the next task and takes priority over TalkVerse research or downloading:
