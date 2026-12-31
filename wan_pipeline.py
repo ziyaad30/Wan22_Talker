@@ -20,6 +20,7 @@ def _denoise(
     seed: int,
     progress: bool,
     fixed_latents: torch.Tensor | None = None,
+    trim_interval: int = 7,
 ) -> tuple[torch.Tensor, dict]:
     if initial_noise.ndim != 5 or initial_noise.shape[0] != 1:
         raise ValueError("Expected single-video latent noise [1, 48, F, H, W]")
@@ -87,11 +88,13 @@ def _denoise(
         if overall_progress is not None:
             outputs, boundary_summary = model_io.forward_streamed(
                 latent, text_embeddings, model_timestep, block_store,
+                trim_interval=trim_interval,
                 progress_callback=report_block,
             )
         else:
             outputs, boundary_summary = model_io.forward_streamed(
-                latent, text_embeddings, model_timestep, block_store
+                latent, text_embeddings, model_timestep, block_store,
+                trim_interval=trim_interval,
             )
         if len(outputs) != 1:
             raise RuntimeError(f"Expected one video prediction, got {len(outputs)}")
@@ -135,11 +138,13 @@ def denoise_text_to_video(
     sigmas: Sequence[float] = FASTWAN_SIGMAS,
     seed: int = 1234,
     progress: bool = True,
+    trim_interval: int = 7,
 ) -> tuple[torch.Tensor, dict]:
     """CFG-free text-to-video denoising using streamed Wan transformer blocks."""
     return _denoise(
         initial_noise, text_embeddings, model_io, block_store,
         sigmas=sigmas, seed=seed, progress=progress,
+        trim_interval=trim_interval,
     )
 
 
@@ -153,6 +158,7 @@ def denoise_image_to_video(
     sigmas: Sequence[float] = FASTWAN_SIGMAS,
     seed: int = 1234,
     progress: bool = True,
+    trim_interval: int = 7,
 ) -> tuple[torch.Tensor, dict]:
     """
     CFG-free TI2V denoising with the first latent frame fixed to the TAE image
@@ -162,4 +168,5 @@ def denoise_image_to_video(
         initial_noise, text_embeddings, model_io, block_store,
         sigmas=sigmas, seed=seed, progress=progress,
         fixed_latents=image_latent,
+        trim_interval=trim_interval,
     )
