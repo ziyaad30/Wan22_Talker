@@ -68,6 +68,14 @@ Keep both paths configurable in the standalone application. Do not move, rename,
 ## Current implementation progress
 
 - FastWan flow-LCM sampler supports configurable 3–8 steps; the original 3-step schedule remains the default and unchanged.
+- `wan_pipeline.py` connects the sampler to `WanModelIO.forward_streamed()`: one full 30-block streamed model evaluation per sampling step, with no unconditional CFG pass.
+- `tests/wan_runtime_test.py --pipeline-unit` passed at 3 and 8 steps without loading model assets.
+- The user's `lighttaew2_2.safetensors` is a Wan2.2 LightTAE decoder checkpoint, not a standalone image encoder. The original Wan2.2 VAE encoder remains necessary for I2V. The LightX2V implementation confirms the decoder checkpoint is loaded into the TAE decoder module only.
+- Added `wan_vae.py`, a standalone low-memory LightTAE decoder implementation, plus `--vae-unit` to smoke-test the actual local checkpoint on CPU.
+- Next: run the LightTAE checkpoint test; then implement original Wan2.2 VAE image encoding and I2V first-frame conditioning. T2V/I2V MP4s must both be verified before TalkVerse.
+
+
+- FastWan flow-LCM sampler supports configurable 3–8 steps; the original 3-step schedule remains the default and unchanged.
 - `wan_pipeline.py` now connects the sampler to `WanModelIO.forward_streamed()`: one full 30-block streamed model evaluation per sampling step, with no unconditional CFG pass.
 - `tests/wan_runtime_test.py --pipeline-unit` exercises the adapter at 3 and 8 steps without loading model assets.
 - Next: run the adapter unit test, then implement and validate the VAE encode/decode path before attempting real T2V output. Do not move to TalkVerse until playable T2V and I2V videos are verified.
