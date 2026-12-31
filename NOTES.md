@@ -198,6 +198,15 @@ Keep stage boundaries explicit in logs and report elapsed time / peak VRAM per s
 - Avoid ComfyUI as the end-user interface.
 - Do not create `requirements.txt`; the local environment already has the dependencies.
 
+## Model-level Wan I/O implementation
+
+- The user confirmed that `lighttaew2_2.safetensors` is their working ComfyUI VAE. Treat it as the working VAE; do not re-question its basic functionality.
+- Added `WanGGUFBlockStore.load_model_tensors()` to stage the 15 non-block GGUF tensors separately from the 30 streamed transformer blocks.
+- Added `wan_model.py` with TI2V-5B model-level operations based on the official Wan2.2 model structure: 48-channel Conv3D patch embedding (1×2×2), UMT5 text projection (4096→3072), sinusoidal timestep embedding and six-way block modulation, output head (3072→192), and latent unpatchification.
+- Added `--model-io` to the existing reusable runtime test. It runs the model-level operations with small synthetic tensors on CUDA and checks exact intermediate/output shapes and finite values. It does not run denoising or decode through the VAE.
+- Next validation: `python tests\\wan_runtime_test.py --model-io`.
+- After this passes, integrate model I/O with the existing 30-block streamed execution into one complete Wan forward pass. The sampler and VAE decode remain subsequent stages.
+
 ## Current status
 
 - [x] Read `RULES.md`.
