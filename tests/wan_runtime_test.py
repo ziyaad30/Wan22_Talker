@@ -63,12 +63,17 @@ def main() -> int:
             raise RuntimeError("LightTAE produced non-finite pixels")
         if frames.min().item() < 0.0 or frames.max().item() > 1.0:
             raise RuntimeError("LightTAE output is outside [0,1]")
-        reconstructed = decoder.decode(image_latent)
+        # LightX2V's encode_video returns raw TAE latents. Exercise the
+        # matching raw decoder path without Wan mean/std denormalization.
+        raw_decoder = Wan22LightTAEDecoder(
+            args.lighttae, device="cpu", dtype=torch.float32, need_scaled=False
+        )
+        reconstructed = raw_decoder.decode(image_latent)
         if tuple(reconstructed.shape) != (1, 1, 3, 16, 16):
             raise RuntimeError(
                 f"TAE encode/decode geometry mismatch: {tuple(reconstructed.shape)}"
             )
-        say("WAN22 TAE ENCODER", "PASS | 48-channel normalized image latent")
+        say("WAN22 TAE ENCODER", "PASS | raw 48-channel image latent")
         say("Image latent shape", tuple(image_latent.shape))
         say("WAN22 LIGHTTAE", "PASS | strict decoder checkpoint load")
         say("Decoded test shape", tuple(frames.shape))
