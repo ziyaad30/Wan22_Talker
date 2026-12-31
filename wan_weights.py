@@ -199,6 +199,35 @@ class WanGGUFBlockStore:
             bias.add_(delta, alpha=self.lora_strength)
         del delta
 
+    def load_model_tensors(
+        self,
+        device: str | torch.device = "cuda",
+        dtype: torch.dtype = torch.float16,
+    ) -> dict[str, torch.Tensor]:
+        """Stage only the small non-transformer Wan model tensors."""
+        target_device = torch.device(device)
+        names = [
+            name for name in self.tensors
+            if not name.startswith("blocks.")
+        ]
+        staged: dict[str, torch.Tensor] = {}
+        progress = ConsoleProgress(len(names), "Stage model I/O")
+        try:
+            for index, name in enumerate(names, start=1):
+                decoded = self._decode_gguf_tensor(self.tensors[name])
+                value = torch.from_numpy(decoded.copy()).to(
+                    device=target_device, dtype=dtype
+                )
+                del decoded
+                staged[name] = value
+                progress.update(index, detail=f"{len(staged)} tensors staged")
+            return staged
+        except Exception:
+            staged.clear()
+            if target_device.type == "cuda":
+                torch.cuda.synchronize(target_device)
+            raise
+
     def load_block(
         self,
         block_index: int,
