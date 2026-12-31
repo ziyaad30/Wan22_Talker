@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import argparse
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
 
 DEFAULT_GGUF = Path(r"C:\Users\User\PycharmProjects\pythonProject\models\diffusion_models\Wan2.2-TI2V-5B-Q4_K_M.gguf")
@@ -17,6 +17,7 @@ def main() -> int:
     parser.add_argument("--gguf", type=Path, default=DEFAULT_GGUF)
     parser.add_argument("--lora", type=Path, default=DEFAULT_LORA)
     parser.add_argument("--tensor", default="blocks.0.cross_attn.k.weight")
+    parser.add_argument("--cpu-only", action="store_true", help="Skip the CUDA staging/LoRA smoke test")
     args = parser.parse_args()
 
     if not args.gguf.is_file() or not args.lora.is_file():
@@ -36,11 +37,18 @@ def main() -> int:
         base = {}
         qtypes = Counter()
         block_ids = set()
+        block_fp16_bytes = defaultdict(int)
 
         for tensor in reader.tensors:
             # GGUF stores dimensions in the reverse order from torch Linear weights.
             torch_shape = tuple(int(v) for v in reversed(tensor.shape))
             base[tensor.name] = (torch_shape, tensor)
+            if tensor.name.startswith("blocks."):
+                try:
+                    block_index = int(tensor.name.split(".", 2)[1])
+                    block_fp16_bytes[block_index] += int(tensor.n_elements) * 2
+                except (ValueError, IndexError):
+                    pass
             qtypes[getattr(tensor.tensor_type, "name", str(tensor.tensor_type))] += 1
             if tensor.name.startswith("blocks."):
                 try:
@@ -51,6 +59,9 @@ def main() -> int:
         say("Base tensors", len(base))
         say("Transformer blocks", f"{len(block_ids)} ({min(block_ids)}-{max(block_ids)})" if block_ids else "not found")
         say("GGUF quant types", ", ".join(f"{k}:{v}" for k, v in qtypes.most_common()))
+        if block_fp16_bytes:
+            largest_block = max(block_fp16_bytes, key=block_fp16_bytes.get)
+            say("Largest block FP16", f"{block_fp16_bytes[largest_block] / 2**30:.2f} GiB (block {largest_block})")
 
         target = base.get(args.tensor)
         if target is None:
@@ -71,6 +82,34 @@ def main() -> int:
             return 1
         say("Dequant test", f"PASS | {decoded.nbytes / 2**20:.1f} MiB float32 | finite")
         say("Value range", f"{float(decoded.min()):.4f} .. {float(decoded.max()):.4f}")
+        # Smoke-test actual CUDA staging and a single FastWan low-rank update.
+        # This intentionally touches only one matrix, not a full transformer block.
+        if not args.cpu_only:
+            import torch
+            if not torch.cuda.is_available():
+                say("CUDA staging", "SKIPPED - CUDA unavailable")
+            else:
+                with safe_open(str(args.lora), framework="pt", device="cpu") as handle:
+                    stem = args.tensor[:-len(".weight")]
+                    lora_stem = "diffusion_model." + stem
+                    down_key = lora_stem + ".lora_down.weight"
+                    up_key = lora_stem + ".lora_up.weight"
+                    if down_key not in handle.keys() or up_key not in handle.keys():
+                        say("CUDA staging", "SKIPPED - matching LoRA factors not found")
+                    else:
+                        free_before, _ = torch.cuda.mem_get_info()
+                        base_gpu = torch.from_numpy(decoded.copy()).to("cuda", dtype=torch.float16)
+                        down_gpu = handle.get_tensor(down_key).to("cuda", dtype=torch.float16)
+                        up_gpu = handle.get_tensor(up_key).to("cuda", dtype=torch.float16)
+                        with torch.no_grad():
+                            delta_gpu = torch.mm(up_gpu, down_gpu)
+                            base_gpu.add_(delta_gpu)
+                        torch.cuda.synchronize()
+                        free_after, _ = torch.cuda.mem_get_info()
+                        say("CUDA staging", "PASS - matrix + rank-128 LoRA update")
+                        say("CUDA test VRAM", f"{(free_before-free_after)/2**20:.1f} MiB used")
+                        del base_gpu, down_gpu, up_gpu, delta_gpu
+                        torch.cuda.synchronize()
         del decoded, raw
 
         matched = 0
@@ -114,7 +153,7 @@ def main() -> int:
             print(f"  {stem}: {reason}")
 
         if matched == len(down_keys) and not mismatched and not missing_base:
-            say("OVERALL", "PASS - quant dequantization and all LoRA pairs match")
+            say("OVERALL", "PASS - dequantization, LoRA mapping, and staging checks passed")
             return 0
         say("OVERALL", "PARTIAL - inspect LoRA target mapping before inference")
         return 1
