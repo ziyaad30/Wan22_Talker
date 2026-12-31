@@ -79,16 +79,21 @@ def encode_prompt(prompt: str, model_path: Path) -> torch.Tensor:
     # Replace llama.cpp's default Python callback before loading the model.
     silence_llama_cpp_logs(llama_cpp)
 
-    from text_encoder_test import create_embeddings, load_encoder_model
+    from text_encoder_test import (
+        EXPECTED_EMBEDDING_DIM,
+        TARGET_LENGTH,
+        create_embeddings,
+        load_encoder_model,
+    )
 
     model = vocab = ctx = None
     try:
         say("Text encoder", "loading UMT5 GGUF")
         model, vocab, ctx = load_encoder_model(str(model_path))
         embeddings = create_embeddings(
-            prompt, model, vocab, ctx, device="cpu", target_len=226
+            prompt, model, vocab, ctx, device="cpu", target_len=TARGET_LENGTH
         ).contiguous()
-        if embeddings.shape[0] != 1 or embeddings.shape[-1] != 4096:
+        if embeddings.shape[0] != 1 or embeddings.shape[-1] != EXPECTED_EMBEDDING_DIM:
             raise RuntimeError(f"Unexpected UMT5 embedding shape: {tuple(embeddings.shape)}")
         say("Text embeddings", tuple(embeddings.shape))
         return embeddings
