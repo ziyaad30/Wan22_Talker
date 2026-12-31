@@ -271,9 +271,16 @@ def _apply_encoder(model: nn.Sequential, x: torch.Tensor) -> torch.Tensor:
             if len(pending) < block.stride:
                 memory[index] = pending
             else:
-                pooled = block(torch.cat(pending, dim=1).reshape(
-                    batch * block.stride, channels, height, width
-                ))
+                # TPool operates on the channels at this graph node (64),
+                # not the encoder's original 12-channel pixel-unshuffled input.
+                node_batch, node_channels, node_height, node_width = tensor.shape
+                pooled_input = torch.cat(pending, dim=1).reshape(
+                    node_batch * block.stride,
+                    node_channels,
+                    node_height,
+                    node_width,
+                )
+                pooled = block(pooled_input)
                 memory[index] = []
                 queue.insert(0, WorkItem(pooled, index + 1))
         elif isinstance(block, _TGrow):
