@@ -99,9 +99,21 @@ def get_raw_embeddings(prompt: str, model, vocab, ctx) -> np.ndarray:
     return np.stack(embeddings_list).astype(np.float32)
 
 
-def create_embeddings(prompt, model, vocab, ctx, device="cuda", target_len=226):
+TARGET_LENGTH = 512
+EXPECTED_EMBEDDING_DIM = 4096
+
+
+def create_embeddings(
+    prompt, model, vocab, ctx, device="cuda", target_len=TARGET_LENGTH
+):
     hidden_states = get_raw_embeddings(prompt, model, vocab, ctx)
     prompt_embeds = torch.from_numpy(hidden_states).to(device, dtype=torch.float32).unsqueeze(0)
+
+    if prompt_embeds.size(-1) != EXPECTED_EMBEDDING_DIM:
+        raise RuntimeError(
+            f"Expected UMT5 embedding width {EXPECTED_EMBEDDING_DIM}, "
+            f"got {prompt_embeds.size(-1)}"
+        )
 
     seq_len = prompt_embeds.size(1)
     if seq_len < target_len:
@@ -123,7 +135,7 @@ if __name__ == "__main__":
 
     input_prompt = prompt_clean(input_prompt)
 
-    prompt_embeds = create_embeddings(input_prompt, model, vocab, ctx, device=device, target_len=226)
+    prompt_embeds = create_embeddings(input_prompt, model, vocab, ctx, device=device, target_len=TARGET_LENGTH)
     print(f"Final shape: {prompt_embeds.shape}")
 
     del model, vocab, ctx
