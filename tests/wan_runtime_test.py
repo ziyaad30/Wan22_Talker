@@ -23,7 +23,45 @@ def main() -> int:
     parser.add_argument("--forward-all", action="store_true", help="Run all transformer blocks sequentially and verify 7-block/final host working-set trims")
     parser.add_argument("--model-io", action="store_true", help="Test Wan patch/text/time embeddings, output head, and unpatchify")
     parser.add_argument("--forward-model", action="store_true", help="Run model I/O plus all 30 streamed transformer blocks and output head")
+    parser.add_argument("--sampler-unit", action="store_true", help="Unit-test the three-step FastWan flow-LCM schedule without loading model files")
     args = parser.parse_args()
+
+    if args.sampler_unit:
+        import sys
+        import torch
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from wan_sampler import FASTWAN_SIGMAS, flow_lcm_step, sample_fastwan_flow_lcm
+
+        schedule = FASTWAN_SIGMAS
+        if schedule != (1.0, 0.757, 0.522, 0.0):
+            raise RuntimeError("Unexpected FastWan sigma preset")
+        sample = torch.ones(1, 48, 1, 2, 2, dtype=torch.float32)
+        zero = torch.zeros_like(sample)
+        stepped = flow_lcm_step(sample, zero, 1.0, 0.5, zero)
+        if not torch.allclose(stepped, torch.full_like(sample, 0.5)):
+            raise RuntimeError("Flow-LCM intermediate update is incorrect")
+        final = flow_lcm_step(sample, zero, 0.5, 0.0)
+        if not torch.equal(final, sample):
+            raise RuntimeError("Flow-LCM terminal update is incorrect")
+        calls = []
+        def dummy_predict(latent, timestep):
+            calls.append(float(timestep[0].item()))
+            return torch.zeros_like(latent)
+        def zero_noise(shape, device, dtype, generator):
+            return torch.zeros(shape, device=device, dtype=dtype)
+        result = sample_fastwan_flow_lcm(
+            sample, dummy_predict, seed=1234, progress=False
+        )
+        expected = (1.0 - 0.757) * (1.0 - 0.522)
+        if calls != [1000.0, 757.0, 522.0]:
+            raise RuntimeError(f"Expected exactly three single-pass calls, got {calls}")
+        if not torch.allclose(result, torch.full_like(sample, expected), atol=1e-6):
+            raise RuntimeError("Three-step flow-LCM trajectory is incorrect")
+        say("FASTWAN SAMPLER", "PASS | 3 steps | CFG-free single pass | flow-LCM")
+        say("Sigma schedule", schedule)
+        say("Model timesteps", calls)
+        say("OVERALL", "PASS")
+        return 0
 
     if not args.gguf.is_file() or not args.lora.is_file():
         say("ERROR", "GGUF or LoRA file is missing")
