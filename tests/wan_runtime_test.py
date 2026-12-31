@@ -291,7 +291,6 @@ def main() -> int:
                         del runner
                         staged.clear()
                         del staged
-                        gc.collect()
                         trimmed = boundary.complete({}, total_blocks=len(block_ids))
 
                         if not torch.isfinite(x).all().item():
