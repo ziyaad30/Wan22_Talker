@@ -21,6 +21,7 @@ def main() -> int:
     parser.add_argument("--stage-block", type=int, default=None, help="Load one complete GGUF transformer block and apply all matching FastWan deltas")
     parser.add_argument("--forward-block", type=int, default=None, help="Run one real staged Wan transformer block with synthetic inputs")
     parser.add_argument("--forward-all", action="store_true", help="Run all transformer blocks sequentially and verify 7-block/final host working-set trims")
+    parser.add_argument("--model-io", action="store_true", help="Test Wan patch/text/time embeddings, output head, and unpatchify")
     args = parser.parse_args()
 
     if not args.gguf.is_file() or not args.lora.is_file():
@@ -313,6 +314,71 @@ def main() -> int:
                 say("Working-set policy", boundary.summary())
                 say("Expected boundaries", "7, 14, 21, 28, 30")
                 del x, modulation, context, seq_lens, context_lens, grid_sizes, freqs
+                torch.cuda.synchronize()
+                gc.collect()
+
+        if args.model_io:
+            import gc
+            import sys
+            import torch
+            sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+            from wan_weights import WanGGUFBlockStore
+            from wan_model import WanModelIO
+
+            if not torch.cuda.is_available():
+                raise RuntimeError("CUDA is required for --model-io")
+
+            device = torch.device("cuda")
+            free_before, _ = torch.cuda.mem_get_info()
+            with WanGGUFBlockStore(args.gguf, args.lora, lora_strength=1.0) as store:
+                model_weights = store.load_model_tensors(device=device, dtype=torch.float16)
+                model_io = WanModelIO(model_weights)
+
+                # Small synthetic TI2V latent and UMT5-shaped context. This
+                # validates real GGUF model-level weights without running a sampler.
+                latent = torch.randn(1, 48, 2, 4, 4, device=device, dtype=torch.float16)
+                text_embeddings = torch.randn(1, 226, 4096, device=device, dtype=torch.float32)
+                timesteps = torch.tensor([500.0], device=device)
+
+                with torch.inference_mode():
+                    state = model_io.forward_io(latent, text_embeddings, timesteps)
+                    patch_output = model_io.output_head(
+                        state["tokens"], state["time_embedding"]
+                    )
+                    decoded_latents = model_io.unpatchify(
+                        patch_output, state["grid_sizes"]
+                    )
+                    torch.cuda.synchronize()
+
+                if state["tokens"].shape != (1, 8, 3072):
+                    raise RuntimeError(f"Unexpected patch token shape: {tuple(state['tokens'].shape)}")
+                if state["context"].shape != (1, 512, 3072):
+                    raise RuntimeError(f"Unexpected text context shape: {tuple(state['context'].shape)}")
+                if state["block_modulation"].shape != (1, 8, 6, 3072):
+                    raise RuntimeError("Unexpected timestep modulation shape")
+                if patch_output.shape != (1, 8, 192):
+                    raise RuntimeError(f"Unexpected output head shape: {tuple(patch_output.shape)}")
+                if len(decoded_latents) != 1 or decoded_latents[0].shape != (48, 2, 4, 4):
+                    raise RuntimeError("Unexpected unpatchified latent shape")
+                if not all(torch.isfinite(value).all().item() for value in (
+                    state["tokens"], state["context"], state["time_embedding"],
+                    state["block_modulation"], patch_output, decoded_latents[0]
+                )):
+                    raise RuntimeError("Model I/O produced non-finite values")
+
+                free_after, _ = torch.cuda.mem_get_info()
+                say("MODEL I/O", "PASS | patch embedding, text projection, timestep, head, unpatchify")
+                say("Patch tokens", tuple(state["tokens"].shape))
+                say("Text context", tuple(state["context"].shape))
+                say("Block modulation", tuple(state["block_modulation"].shape))
+                say("Predicted patches", tuple(patch_output.shape))
+                say("Output latent", tuple(decoded_latents[0].shape))
+                say("Model I/O VRAM", f"{(free_before-free_after)/2**20:.1f} MiB used")
+
+                del state, patch_output, decoded_latents, latent, text_embeddings
+                del model_io
+                model_weights.clear()
+                del model_weights
                 torch.cuda.synchronize()
                 gc.collect()
 
