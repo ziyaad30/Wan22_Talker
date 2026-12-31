@@ -359,9 +359,10 @@ class BlockBoundaryManager:
         if not (is_interval or is_final):
             return False
 
+        # This boundary trims host working-set pages only. CUDA operations
+        # on the current stream remain correctly ordered by PyTorch's allocator;
+        # a device-wide synchronize here would stall the next block's staging.
         gc.collect()
-        if torch.cuda.is_available():
-            torch.cuda.synchronize()
 
         if self.windows_trim_available:
             if not self._empty_working_set():
