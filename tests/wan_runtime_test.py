@@ -22,6 +22,7 @@ def main() -> int:
     parser.add_argument("--forward-block", type=int, default=None, help="Run one real staged Wan transformer block with synthetic inputs")
     parser.add_argument("--forward-all", action="store_true", help="Run all transformer blocks sequentially and verify 7-block/final host working-set trims")
     parser.add_argument("--model-io", action="store_true", help="Test Wan patch/text/time embeddings, output head, and unpatchify")
+    parser.add_argument("--forward-model", action="store_true", help="Run model I/O plus all 30 streamed transformer blocks and output head")
     args = parser.parse_args()
 
     if not args.gguf.is_file() or not args.lora.is_file():
@@ -377,6 +378,52 @@ def main() -> int:
 
                 del state, patch_output, decoded_latents, latent, text_embeddings
                 del model_io
+                model_weights.clear()
+                del model_weights
+                torch.cuda.synchronize()
+                gc.collect()
+
+        if args.forward_model:
+            import gc
+            import sys
+            import torch
+            sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+            from wan_weights import WanGGUFBlockStore
+            from wan_model import WanModelIO
+
+            if not torch.cuda.is_available():
+                raise RuntimeError("CUDA is required for --forward-model")
+
+            device = torch.device("cuda")
+            free_before, _ = torch.cuda.mem_get_info()
+            with WanGGUFBlockStore(args.gguf, args.lora, lora_strength=1.0) as store:
+                model_weights = store.load_model_tensors(device=device, dtype=torch.float16)
+                model_io = WanModelIO(model_weights)
+
+                # A compact latent grid exercises the full 30-block model
+                # without allocating a production-resolution video.
+                latent = torch.randn(1, 48, 2, 4, 4, device=device, dtype=torch.float16)
+                text_embeddings = torch.randn(1, 226, 4096, device=device, dtype=torch.float32)
+                timesteps = torch.tensor([500.0], device=device)
+
+                with torch.inference_mode():
+                    output_latents, memory_summary = model_io.forward_streamed(
+                        latent, text_embeddings, timesteps, store, trim_interval=7
+                    )
+                    torch.cuda.synchronize()
+
+                if len(output_latents) != 1 or output_latents[0].shape != (48, 2, 4, 4):
+                    raise RuntimeError("Unexpected full-model output latent shape")
+                if not torch.isfinite(output_latents[0]).all().item():
+                    raise RuntimeError("Full model produced non-finite latent values")
+
+                free_after, _ = torch.cuda.mem_get_info()
+                say("FULL MODEL", "PASS | model I/O + 30 streamed blocks + output head")
+                say("Output latent", tuple(output_latents[0].shape))
+                say("Working-set policy", memory_summary)
+                say("Full model VRAM", f"{(free_before-free_after)/2**20:.1f} MiB additional")
+
+                del output_latents, model_io, latent, text_embeddings, timesteps
                 model_weights.clear()
                 del model_weights
                 torch.cuda.synchronize()
