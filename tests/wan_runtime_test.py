@@ -25,7 +25,7 @@ def main() -> int:
     parser.add_argument("--forward-model", action="store_true", help="Run model I/O plus all 30 streamed transformer blocks and output head")
     parser.add_argument("--sampler-unit", action="store_true", help="Unit-test configurable 3–8-step FastWan flow-LCM schedules without loading model files")
     parser.add_argument("--pipeline-unit", action="store_true", help="Unit-test the sampler-to-streamed-model pipeline adapter without model files")
-    parser.add_argument("--vae-unit", action="store_true", help="Load and smoke-test the local Wan2.2 LightTAE decoder on CPU")
+    parser.add_argument("--vae-unit", action="store_true", help="Load and smoke-test the local LightTAE encoder and decoder on CPU")
     parser.add_argument("--lighttae", type=Path, default=Path(r"C:\Users\User\PycharmProjects\pythonProject\models\vae_approx\lighttaew2_2.safetensors"))
     parser.add_argument("--tae-encoder", type=Path, default=Path(r"C:\Users\User\PycharmProjects\pythonProject\models\vae_approx\lighttaew2_2.safetensors"))
     args = parser.parse_args()
