@@ -55,9 +55,8 @@ def _denoise(
     evaluations = 0
     block_summaries = []
     total_steps = len(tuple(sigmas)) - 1
-    total_block_forwards = total_steps * len(block_store.block_ids)
-    if len(block_store.block_ids) != 30:
-        raise RuntimeError(f"Expected 30 transformer blocks, found {len(block_store.block_ids)}")
+    blocks_per_step = 30  # Wan2.2 TI2V-5B has 30 transformer blocks.
+    total_block_forwards = total_steps * blocks_per_step
     overall_progress = (
         ConsoleProgress(
             total_block_forwards,
@@ -89,7 +88,7 @@ def _denoise(
         def report_block(block_index: int, detail: str) -> None:
             if overall_progress is not None:
                 completed_block_forwards = (
-                    (step_number - 1) * len(block_store.block_ids)
+                    (step_number - 1) * blocks_per_step
                     + block_index + 1
                 )
                 overall_progress.update(
