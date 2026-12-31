@@ -176,7 +176,8 @@ class WanModelIO:
         with torch.inference_mode():
             for number, block_index in enumerate(block_ids, start=1):
                 staged = block_store.load_block(
-                    block_index, device=self.device, dtype=self.w["patch_embedding.weight"].dtype
+                    block_index, device=self.device, dtype=self.w["patch_embedding.weight"].dtype,
+                    progress=False,
                 )
                 runner = WanTransformerBlock(block_index, staged)
                 state["tokens"] = runner.forward(
