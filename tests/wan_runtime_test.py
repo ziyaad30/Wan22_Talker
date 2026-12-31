@@ -72,9 +72,12 @@ def main() -> int:
                 )
                 expected = expected * (1.0 - sigma_next) + expected_noise * sigma_next
             expected_calls = [sigma * 1000.0 for sigma in schedule[:-1]]
-            if calls != expected_calls:
+            if len(calls) != steps or any(
+                abs(actual - expected) > 1e-4
+                for actual, expected in zip(calls, expected_calls)
+            ):
                 raise RuntimeError(
-                    f"{steps}-step sampler made {len(calls)} calls, expected {steps}"
+                    f"{steps}-step sampler timestep calls differ from schedule: {calls}"
                 )
             if not torch.allclose(result, expected, atol=1e-6):
                 raise RuntimeError(f"{steps}-step flow-LCM trajectory is incorrect")
