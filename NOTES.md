@@ -313,8 +313,8 @@ The reusable `tests/wan_runtime_test.py` now also estimates the largest transfor
 - Stage order follows the low-VRAM lifecycle: text encode and release; optional image encode and release; streamed denoising; decoder load only after the denoiser is released; video-only MP4 mux through FFmpeg.
 - Defaults are deliberately small for the first GTX 1650 end-to-end run: 256×256, 17 frames, 16 fps, 3 steps. Width and height must be multiples of 32 because the 16× VAE latent grid is patchified in 2×2 spatial patches.
 - T2V example:
-  `python generate.py --prompt "A person walking through a quiet street, cinematic natural movement." --output outputs/t2v.mp4`
+  `python generate.py --prompt "A person walking through a quiet street, cinematic natural movement." --output-dir outputs`
 - I2V example:
-  `python generate.py --prompt "The person slowly turns toward the camera and smiles." --image "C:\\path\\to\\source.jpg" --output outputs/i2v.mp4`
+  `python generate.py --prompt "The person slowly turns toward the camera and smiles." --image "C:\\path\\to\\source.jpg" --output-dir outputs`
 - The CLI exposes model paths, dimensions, frame count, FPS, seed, LoRA strength, FFmpeg path, and 3–8 sampler steps. It writes video only (no audio).
 - Next: run `python generate.py --help`, then a small T2V generation and an I2V generation locally. These are the first end-to-end model runs; unit-test success does not establish that MP4 generation has succeeded.
