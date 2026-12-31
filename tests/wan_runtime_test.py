@@ -255,7 +255,7 @@ def main() -> int:
             import sys
             import torch
             sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-            from wan_weights import WanGGUFBlockStore, BlockBoundaryManager
+            from wan_weights import WanGGUFBlockStore, BlockBoundaryManager, ConsoleProgress
             from wan_block import WanTransformerBlock, make_wan_freqs
 
             if not torch.cuda.is_available():
@@ -277,8 +277,9 @@ def main() -> int:
                 if len(block_ids) != 30 or block_ids != list(range(30)):
                     raise RuntimeError(f"Expected 30 consecutive blocks 0-29, found {block_ids}")
 
+                block_progress = ConsoleProgress(len(block_ids), "Forward blocks")
                 with torch.inference_mode():
-                    for block_index in block_ids:
+                    for block_number, block_index in enumerate(block_ids, start=1):
                         staged = store.load_block(block_index, device=device, dtype=torch.float16)
                         runner = WanTransformerBlock(block_index, staged)
                         x = runner.forward(
@@ -292,6 +293,11 @@ def main() -> int:
                         staged.clear()
                         del staged
                         trimmed = boundary.complete({}, total_blocks=len(block_ids))
+                        block_progress.update(
+                            block_number,
+                            detail=f"block {block_index} complete"
+                            + (" | working-set trim" if trimmed else ""),
+                        )
 
                         if not torch.isfinite(x).all().item():
                             raise RuntimeError(f"Non-finite activation after block {block_index}")
