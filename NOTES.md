@@ -1,0 +1,115 @@
+# Wan22_Talker — Project Notes
+
+## Goal
+
+Build a standalone, local audio-driven human video generator around the user's existing Wan2.2 TI2V-5B setup. The target is natural speech-driven movement beyond FLOAT-style head-only motion, with upper-body gestures as the first practical target and broader full-body motion investigated where the model supports it.
+
+The application should run on the user's Windows 11 machine with a GTX 1650 4 GB VRAM and 16 GB system RAM. Treat the published VRAM requirements of source projects as reference points, not automatic blockers: the user's existing low-VRAM/offloading approach must be evaluated before ruling anything out.
+
+## Repository rules
+
+- Read and follow `RULES.md` before starting work.
+- When the user reports a test succeeded, immediately continue with the next logical test or implementation step.
+- Keep responses concise and provide complete, ready-to-run files when code changes are needed.
+- The user's local repository already has the required Python packages installed. **Do not create or request a `requirements.txt`** unless the user later explicitly asks for one.
+- Do not replace the working ComfyUI setup. Use it as a reference for model files, settings, and expected behavior; the intended deliverable is a standalone application.
+
+## Existing model setup (user-confirmed)
+
+### Wan2.2 base model
+
+- Repository: https://huggingface.co/unsloth/Wan2.2-TI2V-5B-GGUF
+- File: `Wan2.2-TI2V-5B-Q4_K_M.gguf`
+- Quantization: Q4_K_M GGUF.
+
+### Fast inference LoRA
+
+- Repository: https://huggingface.co/Kijai/WanVideo_comfy
+- File: `FastWan/Wan2_2_5B_FastWanFullAttn_lora_rank_128_bf16.safetensors`
+- User's old ComfyUI workflow used **3 sampling steps**, not 4.
+- Preserve the user's CFG-free workflow: do not add classifier-free guidance or an unconditional second model pass. The intended fast baseline is 3 steps with the FastWan LoRA, subject to verifying the exact sampler/denoising settings from the old workflow if needed.
+
+### Audio-driven component under investigation
+
+TalkVerse is an audio-driven LoRA/pipeline built on Wan2.2 TI2V-5B, not a standalone video backbone. Its documented components include:
+- Wan2.2 TI2V-5B as the base video model.
+- TalkVerse-5B LoRA weights.
+- Wav2Vec2 audio encoder.
+- Additional S2V/audio-conditioning pipeline code.
+
+Official project: https://github.com/snap-research/TalkVerse
+
+Do not assume TalkVerse is a drop-in LoRA for the user's GGUF loader. Inspect the actual TalkVerse implementation before deciding how to integrate it. In particular, identify the audio feature path, added modules/attention layers, LoRA target keys, weight-loading assumptions, and any non-LoRA trainable weights.
+
+## Key compatibility questions
+
+1. Can the user's Q4_K_M GGUF base be loaded by a standalone Python pipeline without ComfyUI?
+2. Does TalkVerse's audio-conditioning implementation require model modules or weight tensors that are absent from the ordinary Wan2.2 TI2V-5B architecture?
+3. Are TalkVerse's LoRA target names and tensor shapes compatible with the GGUF base architecture?
+4. Can the TalkVerse conditioning modules be integrated while keeping the base model quantized and using the user's existing memory/offload strategy?
+5. Can the FastWan 3-step LoRA and TalkVerse audio LoRA be applied together? Check for overlapping target modules, scaling assumptions, and compatibility before attempting to combine them.
+6. Does the TalkVerse method fundamentally depend on a different sampling schedule, CFG behavior, or chunk/history strategy? Preserve the user's CFG-free 3-step target if technically valid; do not silently change it.
+7. What motion does TalkVerse actually produce in practice? Evaluate speaking, head/shoulder motion, arm/hand gestures, and full-body movement separately. Do not promise full-body animation based on the phrase "audio-driven."
+
+## Development approach
+
+### Phase 1 — Establish the existing baseline
+
+- Inspect the repository and local project layout before adding code.
+- Identify the user's existing Python environment and installed packages; do not reinstall dependencies unnecessarily.
+- Record the exact existing GGUF loader, text encoder, sampler, scheduler, dimensions, frame count, and FastWan LoRA strength from the old ComfyUI workflow when the user provides the workflow or settings.
+- Build a minimal standalone baseline that loads the same GGUF and FastWan LoRA, runs the same **3-step, CFG-free** generation path, and produces a video comparable to the existing workflow.
+- Keep this baseline isolated and testable before introducing audio conditioning.
+
+### Phase 2 — Inspect and map TalkVerse
+
+- Read TalkVerse's README, inference entry point, S2V pipeline, model definitions, audio encoder setup, and checkpoint-loading code.
+- Trace audio from WAV input through Wav2Vec2 features to the exact Wan transformer blocks that consume those features.
+- Compare TalkVerse checkpoint keys/shapes against the base Wan2.2 model and FastWan LoRA targets.
+- Document which parts can be reused as-is, which require adaptation for GGUF, and which cannot be supported without changing the model loader.
+- Do not download or load large checkpoints until this code-level compatibility review identifies what is actually needed.
+
+### Phase 3 — Minimal audio-conditioning proof
+
+- Start with a short, low-resolution, low-frame-count test using one portrait image and one speech WAV.
+- Verify that the audio encoder runs and that audio features reach the intended model layers.
+- Confirm that generated mouth motion follows speech and that motion is not limited to a static face/head.
+- Compare 3-step output against a higher-step diagnostic run only if needed to determine whether the FastWan LoRA is compatible with TalkVerse. The production target remains 3 steps and no CFG unless tests prove that combination invalid.
+- Keep diagnostics concise: show stage/progress, timings, VRAM/RAM use, and a short error trace rather than dumping model tensors or huge logs.
+
+### Phase 4 — Standalone application
+
+Only after the inference path is proven:
+- Add a simple local UI for source image, audio file, prompt, output location, and generation settings.
+- Display clear generation stages and progress.
+- Persist user settings locally.
+- Keep model paths configurable and avoid duplicating large model files.
+- Expose only controls that are supported by the implemented pipeline.
+
+## Performance and implementation constraints
+
+- Prioritize reusing the existing Q4_K_M GGUF and FastWan LoRA.
+- Preserve the user's CFG-free 3-step setup as the target baseline.
+- Use sequential/offloaded loading where appropriate; avoid assuming the full model and all encoders must remain resident on the 4 GB GPU simultaneously.
+- Avoid pinned-memory assumptions and unnecessary cache-clearing calls.
+- Do not add arbitrary timeouts to generation or queue handling.
+- Do not add audio generation: this project takes an existing audio file as input and generates video only.
+- Avoid ComfyUI as the end-user interface.
+- Do not create `requirements.txt`; the local environment already has the dependencies.
+
+## Current status
+
+- [x] Read `RULES.md`.
+- [x] Confirmed the exact user-provided Wan2.2 GGUF filename and FastWan LoRA filename.
+- [x] Corrected the workflow target from 4 steps to **3 steps**.
+- [x] Recorded CFG-free inference as a required target.
+- [ ] Inspect repository's existing files and local project structure before implementation.
+- [ ] Inspect TalkVerse source code and checkpoint architecture.
+- [ ] Determine GGUF + TalkVerse + FastWan compatibility.
+- [ ] Establish standalone 3-step CFG-free baseline.
+- [ ] Implement and test minimal audio-conditioning path.
+- [ ] Build the local UI after inference is working.
+
+## Working principle
+
+Do not guess compatibility from model names or marketing descriptions. Inspect source code and tensor layouts, make the smallest testable change, and preserve the working baseline. If a combination is incompatible, identify the exact incompatibility and the least disruptive alternative before changing the user's setup.
