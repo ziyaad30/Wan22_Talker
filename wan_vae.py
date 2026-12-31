@@ -202,3 +202,159 @@ class Wan22LightTAEDecoder(nn.Module):
             decoded = decoded[:, self.frames_to_trim:]
         return decoded
 
+
+
+
+class _TPool(nn.Module):
+    def __init__(self, channels: int, stride: int):
+        super().__init__()
+        self.stride = int(stride)
+        self.conv = nn.Conv2d(channels * stride, channels, 1, bias=False)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        _, channels, height, width = x.shape
+        return self.conv(x.reshape(-1, self.stride * channels, height, width))
+
+
+def _build_tae_encoder() -> nn.Sequential:
+    act = nn.ReLU(inplace=True)
+    return nn.Sequential(
+        _conv(12, 64),
+        act,
+        _TPool(64, 2),
+        _conv(64, 64, stride=2, bias=False),
+        _MemBlock(64), _MemBlock(64), _MemBlock(64),
+        _TPool(64, 2),
+        _conv(64, 64, stride=2, bias=False),
+        _MemBlock(64), _MemBlock(64), _MemBlock(64),
+        _TPool(64, 1),
+        _conv(64, 64, stride=2, bias=False),
+        _MemBlock(64), _MemBlock(64), _MemBlock(64),
+        _conv(64, 48),
+    )
+
+
+def _apply_encoder(model: nn.Sequential, x: torch.Tensor) -> torch.Tensor:
+    """Causal graph traversal for the encoder's temporal pooling nodes."""
+    if x.ndim != 5:
+        raise ValueError("TAE encoder expects [batch, frames, channels, height, width]")
+    batch, frames, channels, height, width = x.shape
+    WorkItem = namedtuple("WorkItem", ("tensor", "block_index"))
+    queue = [
+        WorkItem(frame, 0)
+        for frame in x.reshape(batch, frames * channels, height, width).chunk(frames, dim=1)
+    ]
+    output = []
+    memory = [None] * len(model)
+
+    while queue:
+        tensor, index = queue.pop(0)
+        if index == len(model):
+            output.append(tensor)
+            continue
+
+        block = model[index]
+        if isinstance(block, _MemBlock):
+            previous = memory[index]
+            if previous is None:
+                previous = torch.zeros_like(tensor)
+            result = block(tensor, previous)
+            memory[index] = tensor
+            queue.insert(0, WorkItem(result, index + 1))
+        elif isinstance(block, _TPool):
+            pending = memory[index]
+            if pending is None:
+                pending = []
+            pending.append(tensor)
+            if len(pending) > block.stride:
+                raise RuntimeError("TAE temporal pool received too many pending frames")
+            if len(pending) < block.stride:
+                memory[index] = pending
+            else:
+                pooled = block(torch.cat(pending, dim=1).reshape(
+                    batch * block.stride, channels, height, width
+                ))
+                memory[index] = []
+                queue.insert(0, WorkItem(pooled, index + 1))
+        elif isinstance(block, _TGrow):
+            grown = block(tensor)
+            successors = grown.reshape(
+                batch, block.stride, block.channels, height, width
+            )
+            for successor in reversed(successors.unbind(dim=1)):
+                queue.insert(0, WorkItem(successor, index + 1))
+        else:
+            queue.insert(0, WorkItem(block(tensor), index + 1))
+
+    if not output:
+        raise RuntimeError("TAE encoder produced no latent frames")
+    return torch.stack(output, dim=1)
+
+
+class Wan22TAEEncoder(nn.Module):
+    """
+    Standalone encoder from the full lighttaew2_2.pth TAE checkpoint.
+
+    Input images are RGB in [0,1]. The encoder repeats the image to four
+    temporal slots, matching Wan's 4x temporal compression, then returns
+    Wan-normalized [1,48,1,H/16,W/16] latents.
+    """
+
+    def __init__(
+        self,
+        checkpoint: str | Path = r"C:\Users\User\PycharmProjects\pythonProject\models\vae\lighttaew2_2.pth",
+        device: str | torch.device = "cuda",
+        dtype: torch.dtype = torch.float16,
+    ):
+        super().__init__()
+        self.dtype = dtype
+        self.encoder = _build_tae_encoder()
+        checkpoint = Path(checkpoint)
+        if not checkpoint.is_file():
+            raise FileNotFoundError(checkpoint)
+        state = torch.load(checkpoint, map_location="cpu", weights_only=True)
+        encoder_state = {
+            key.removeprefix("encoder."): value
+            for key, value in state.items()
+            if key.startswith("encoder.")
+        }
+        if not encoder_state:
+            raise RuntimeError("No encoder.* tensors found in the LightTAE .pth checkpoint")
+        self.encoder.load_state_dict(encoder_state, strict=True)
+        self.register_buffer(
+            "latent_mean",
+            torch.tensor(WAN22_MEAN, dtype=torch.float32).view(1, 1, 48, 1, 1),
+            persistent=False,
+        )
+        self.register_buffer(
+            "latent_std",
+            torch.tensor(WAN22_STD, dtype=torch.float32).view(1, 1, 48, 1, 1),
+            persistent=False,
+        )
+        self.to(device=device, dtype=dtype)
+        self.eval().requires_grad_(False)
+
+    @torch.inference_mode()
+    def encode_image(self, image: torch.Tensor) -> torch.Tensor:
+        """Encode [1,3,H,W] RGB [0,1] into normalized [1,48,1,H/16,W/16]."""
+        if image.ndim != 4 or image.shape[0] != 1 or image.shape[1] != 3:
+            raise ValueError("Expected one RGB image [1,3,H,W]")
+        height, width = image.shape[-2:]
+        if height % 16 or width % 16:
+            raise ValueError("Image dimensions must be divisible by 16")
+        if image.min().item() < 0.0 or image.max().item() > 1.0:
+            raise ValueError("TAE encoder input must be RGB in [0,1]")
+
+        x = image.to(device=self.latent_mean.device, dtype=self.dtype)
+        x = x[:, None].expand(-1, 4, -1, -1, -1).contiguous()
+        batch, frames, channels, h, w = x.shape
+        x = F.pixel_unshuffle(
+            x.reshape(batch * frames, channels, h, w), 2
+        ).reshape(batch, frames, 12, h // 2, w // 2)
+        raw = _apply_encoder(self.encoder, x)
+        if raw.shape[1] != 1 or raw.shape[2] != 48:
+            raise RuntimeError(f"Unexpected TAE image latent shape: {tuple(raw.shape)}")
+        mean = self.latent_mean.to(device=raw.device, dtype=raw.dtype)
+        std = self.latent_std.to(device=raw.device, dtype=raw.dtype)
+        normalized = (raw - mean) / std
+        return normalized.transpose(1, 2).contiguous()
