@@ -209,3 +209,18 @@ Do not guess compatibility from model names or marketing descriptions. Inspect s
 - Run from the repository root with: `python tests\\wan_probe.py`.
 - This is intentionally one reusable diagnostic script, not a collection of one-off tests.
 - The next script will be an actual runtime/load test, written only after the probe output establishes the installed GGUF reader/runtime APIs and the real tensor layouts.
+
+
+## Runtime compatibility test added
+
+The second and final reusable test script is `tests/wan_runtime_test.py`.
+
+Run from the repository root:
+
+```powershell
+python tests\wan_runtime_test.py
+```
+
+It performs a CPU-only dequantization check on one selected GGUF matrix and compares every FastWan LoRA down/up pair against the corresponding base matrix dimensions. It does not load the model into CUDA or modify any model files. It reports only aggregate counts and a short mismatch sample.
+
+The first probe was also corrected to call GGUF metadata field contents and now defaults to six tensor samples to keep output compact.
