@@ -207,6 +207,16 @@ Keep stage boundaries explicit in logs and report elapsed time / peak VRAM per s
 - Next validation: `python tests\\wan_runtime_test.py --model-io`.
 - After this passes, integrate model I/O with the existing 30-block streamed execution into one complete Wan forward pass. The sampler and VAE decode remain subsequent stages.
 
+## Complete streamed model forward
+
+- Added `WanModelIO.forward_streamed()`: model-level patch/text/time embedding, all 30 transformer blocks staged one at a time, output head, and unpatchification.
+- The 30-block loop uses the existing seven-block/final-boundary trim manager and reports per-block staging progress plus overall transformer progress, elapsed time, and ETA.
+- Added `--forward-model` to the existing runtime test. It uses a compact synthetic latent grid and synthetic UMT5-shaped embeddings with the actual GGUF + FastWan weights; it validates the full forward path without a production-resolution allocation or sampler.
+- Official Wan2.2 TI2V-5B config confirms 30 blocks, width 3072, FFN 14336, 24 heads, patch size (1,2,2), VAE stride (4,16,16), and 48-channel latent model. Official model source confirms the text/time embedding sequence, six-way modulation, output head, and unpatchify layout.
+- TI2V input/output latent channel count is 48. For image conditioning, encode the source image to a 48-channel latent and apply the model's first-frame conditioning/timestep strategy; do not concatenate a second 48-channel tensor and accidentally create a 96-channel patch input.
+- Run next: `python tests\\wan_runtime_test.py --forward-model`.
+- This is a backbone forward validation only. It is not yet a denoising/sampler test or a VAE encode/decode test.
+
 ## Current status
 
 - [x] Read `RULES.md`.
