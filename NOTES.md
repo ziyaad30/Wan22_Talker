@@ -36,7 +36,7 @@ This is the next task and takes priority over TalkVerse research or downloading:
 
 1. Build a native, no-ComfyUI inference path that loads the user's existing Wan2.2 TI2V-5B Q4_K_M GGUF and applies the existing FastWan LoRA.
 2. Integrate the existing `lighttaew2_2.safetensors` asset according to its actual role in the old workflow. Identify whether it is the preview/approximate decoder or whether another VAE component is also required.
-3. Reproduce the old workflow's 3-step, CFG-free behavior and verify output dimensions, frame count, sampler, scheduler, and LoRA strength against the workflow when available.
+3. Preserve the old workflow's 3-step, CFG-free behavior as the default, while supporting configurable 3–8 sampling steps. The original 3-step sigma preset must remain unchanged; verify output dimensions, frame count, sampler, scheduler, and LoRA strength against the workflow when available.
 4. First establish functional equivalence; then profile and optimize the standalone path without changing generation behavior.
 5. Keep TalkVerse integration and its downloader out of this immediate baseline milestone. Return to them only after the standalone Wan2.2 5B baseline works.
 
