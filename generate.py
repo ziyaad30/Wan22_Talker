@@ -85,7 +85,7 @@ def encode_image(
 ) -> torch.Tensor:
     say("Image encoder", "loading LightTAE encoder")
     encoder = Wan22TAEEncoder(
-        checkpoint=checkpoint, device="cuda", dtype=torch.float16
+        checkpoint=checkpoint, device="cuda", dtype=torch.float32
     )
     try:
         image = load_source_image(image_path, width, height)
@@ -278,7 +278,7 @@ def main() -> int:
     say("LightTAE decoder", "loading decoder after denoiser unload")
     stage_started = time.perf_counter()
     decoder = Wan22LightTAEDecoder(
-        checkpoint=args.lighttae, device=device, dtype=torch.float16, need_scaled=True
+        checkpoint=args.lighttae, device=device, dtype=torch.float32, need_scaled=True
     )
     try:
         decoded = decoder.decode(sampled_cpu.to(device=device), first_chunk=True)
