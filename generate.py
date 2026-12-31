@@ -10,7 +10,7 @@ from pathlib import Path
 
 import numpy as np
 import torch
-from PIL import Image, ImageOps
+from PIL import Image
 
 from wan_model import WanModelIO
 from wan_pipeline import denoise_image_to_video, denoise_text_to_video
@@ -65,14 +65,41 @@ def encode_prompt(prompt: str, model_path: Path) -> torch.Tensor:
         release_cuda_stage()
 
 
+def resize_source_image(image: Image.Image, width: int, height: int) -> Image.Image:
+    """Center-crop to the requested aspect ratio, then resize with Magic Kernel Sharp."""
+    import scalerack
+
+    image = image.convert("RGB")
+    source_width, source_height = image.size
+    target_ratio = width / height
+    source_ratio = source_width / source_height
+
+    # Preserve the existing ImageOps.fit behavior: fill the target frame with
+    # a centered crop rather than stretching or letterboxing the source.
+    if source_ratio > target_ratio:
+        crop_width = max(1, round(source_height * target_ratio))
+        left = (source_width - crop_width) // 2
+        image = image.crop((left, 0, left + crop_width, source_height))
+    elif source_ratio < target_ratio:
+        crop_height = max(1, round(source_width / target_ratio))
+        top = (source_height - crop_height) // 2
+        image = image.crop((0, top, source_width, top + crop_height))
+
+    resized = scalerack.magic_kernel_sharp(
+        image, width=width, height=height, version=2021
+    )
+    if not isinstance(resized, Image.Image):
+        raise TypeError("scalerack.magic_kernel_sharp did not return a Pillow image")
+    if resized.size != (width, height):
+        raise RuntimeError(
+            f"scalerack returned {resized.size}, expected {(width, height)}"
+        )
+    return resized.convert("RGB")
+
+
 def load_source_image(path: Path, width: int, height: int) -> torch.Tensor:
     with Image.open(path) as source:
-        image = ImageOps.fit(
-            source.convert("RGB"),
-            (width, height),
-            method=Image.Resampling.LANCZOS,
-            centering=(0.5, 0.5),
-        )
+        image = resize_source_image(source, width, height)
         array = np.asarray(image, dtype=np.uint8).copy()
     return torch.from_numpy(array).permute(2, 0, 1).float().div_(255.0).unsqueeze(0)
 
